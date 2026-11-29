@@ -19,6 +19,8 @@
       <link rel="stylesheet" href="/workspace/creator.css">
       <link rel="stylesheet" href="/workspace/workspace-layout.css">
     <link rel="stylesheet" href="/workspace/workspace-controls.css">
+    <link rel="stylesheet" href="/workspace/approval-review.css">
+    <link rel="stylesheet" href="/workspace/memory.css">
 </head>
   <body>
     <div class="ambient ambient-one" aria-hidden="true"></div>
@@ -508,7 +510,8 @@
           <label><input type="radio" name="approvalProfile" value="strict" /><span><strong>Always ask</strong><small>Also asks before reading files. Safest, but produces many interruptions.</small></span></label>
           <label><input type="radio" name="approvalProfile" value="trusted" /><span><strong>Trusted project</strong><small>Build may edit files and run commands without asking. External, browser, and Blender actions still ask.</small></span></label>
         </div>
-        <div class="approval-warning">“Allow once”, “Always”, and “Reject” still appear whenever an individual approval is requested.</div>
+        <div class="approval-warning">Review each action before choosing Allow once or Reject. Remembered approvals have a separately reviewed scope where supported.</div>
+        <label class="approval-announcement"><input type="checkbox" id="approvalVoiceAlerts" /><span><strong>Voice approval alerts</strong><small>Quietly announce that an approval is waiting, using a local device voice when available. No request details are spoken.</small></span></label>
         <p id="approvalRemoteNote" hidden>Your phone can review this level and answer individual approval requests. Change the global access level on the host PC.</p><div class="modal-error" id="approvalPolicyError" hidden></div>
         <div class="modal-actions"><button type="button" id="approvalCancelButton" class="secondary-button">Cancel</button><button type="button" id="approvalRetryButton" class="secondary-button" hidden>Retry connection</button><button type="submit" id="approvalSaveButton" class="primary-button">Save policy</button></div>
       </form>
@@ -824,6 +827,8 @@
     <script src="/workspace/wallpapers/afterlight-worlds.js" defer></script>
     <script src="/workspace/wallpapers/afterlight-engine.js" defer></script>
     <script src="/workspace/wallpapers.js" defer></script>
+    <script src="/workspace/approval-review.js" defer></script>
+    <script src="/workspace/memory.js" defer></script>
     <script src="/workspace/app.js" defer></script>
     <script src="/workspace/maintenance.js" defer></script>
     <script src="/workspace/markdown.js" defer></script>

@@ -1138,10 +1138,13 @@ test('new engine launches register current OpenAI models without Zen routing or 
   context.process = { env: { WSLENV: 'EXISTING/u', OPENCODE_CONFIG_CONTENT: JSON.stringify(inherited) } };
   context.moliLaunchRuntime = () => null; context.moliLaunchConfig = content => content;
   context.wslDistribution = 'Fixture'; context.launchDirectory = '/scratch'; context.host = '127.0.0.1'; context.upstreamPort = 4097;
+  const { quoteShell, openCodeCommand } = require('../scripts/opencode-location.cjs');
+  context.quoteShell = quoteShell; context.openCode = openCodeCommand('/opt/fixture/opencode');
   context.upstreamUsername = 'dummy'; context.upstreamPassword = 'dummy-password'; context.shuttingDown = false;
-  context.spawn = (command, args, options) => { context.launchOptions = options; return { on() {} }; };
+  context.spawn = (command, args, options) => { context.launchOptions = options; context.launchArgs = args; return { on() {} }; };
   context.shutdown = () => { context.stopped = true; }; context.console = { error() {}, warn() {} };
   vm.runInContext(launch + '\nstartUpstream()', context, { timeout: 100 });
+  assert.ok(context.launchArgs.some(argument=>argument.includes("exec '/opt/fixture/opencode' serve")));
   assert.ok(context.launchOptions.env.WSLENV.includes('OPENCODE_CONFIG_CONTENT/u'));
   assert.ok(context.launchOptions.env.WSLENV.startsWith('EXISTING/u:'));
   assert.equal(JSON.parse(context.launchOptions.env.OPENCODE_CONFIG_CONTENT).provider.openai.models['gpt-6.1-sol'].name, 'GPT-6.1 Sol');

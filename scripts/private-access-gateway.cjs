@@ -129,6 +129,7 @@ function createGateway({ config: input, upstreamToken, adminKey, state, save, as
       if (!allowedRoute(req.method, route.pathname)) return send(res, 403, { error: 'This action is PC-only or not enabled for private access.' });
       if (req.headers['content-length'] && (!/^\d+$/.test(req.headers['content-length']) || Number(req.headers['content-length']) > MAX_BODY)) return send(res, 413, { error: 'Maximum remote request size is 8 MiB.' });
       const headers = { host: `127.0.0.1:${config.upstreamPort}`, cookie: `atelier_session=${upstreamToken}`, 'accept-encoding': 'identity' };
+      if (['/workspace/memory/session','/workspace/memory/send'].includes(route.pathname)) headers['x-seneschal-phone-memory']='1';
       for (const name of ['accept', 'content-type', 'last-event-id']) if (req.headers[name]) headers[name] = req.headers[name];
       if (route.pathname.startsWith('/workspace/nvidia-speech/') && req.headers['x-seneschal-voice-consent'] === 'nvidia-trial-v1') headers['x-seneschal-voice-consent'] = 'nvidia-trial-v1';
       const upstream = http.request({ hostname: '127.0.0.1', port: config.upstreamPort, method: req.method, path: req.url, headers }, response => {

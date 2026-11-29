@@ -26,7 +26,8 @@ const out = path.join(root, '.test-temp/workspace-layout'); fs.mkdirSync(out, { 
       const page = await context.newPage(), errors = [];
       page.on('pageerror', error => errors.push(error.message)); page.setDefaultTimeout(6000);
       await page.route('**/*', route => route.abort()); await page.setContent(html);
-      for (const name of ['styles.css', 'ares.css', 'questions.css', ...(remote ? ['private-access.css'] : [])]) await page.addStyleTag({ content: read('app/' + name) });
+      for (const name of ['styles.css', 'ares.css', 'questions.css', 'approval-review.css', ...(remote ? ['private-access.css'] : [])]) await page.addStyleTag({ content: read('app/' + name) });
+      await page.addScriptTag({ content: read('app/approval-review.js') });
       await page.evaluate(({ theme, remote }) => {
         document.documentElement.dataset.theme = theme;
         if (remote) { document.body.classList.add('remote-client'); document.body.insertAdjacentHTML('afterbegin', '<header class="remote-host-bar">Private connection · Fixture PC</header>'); }
@@ -78,7 +79,7 @@ const out = path.join(root, '.test-temp/workspace-layout'); fs.mkdirSync(out, { 
         $('#questionDock').hidden = false; $('#questionDock').innerHTML = '<p role="status">Questions could not load. No answer or approval was sent.</p><button type="button">Refresh questions</button>';
       });
       await checkFlow('pending approval and question error');
-      assert.equal(await page.locator('.permission-content h3').textContent(), 'bash');
+      assert.equal(await page.locator('.permission-content h3').textContent(), 'Run a command');
       assert.match(await page.locator('.permission-pattern').textContent(), /<untrusted>/);
       assert.equal(await page.locator('.permission-pattern untrusted').count(), 0);
       assert.equal(await page.evaluate(() => fixtureDecisions.length), 0);

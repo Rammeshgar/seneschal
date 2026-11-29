@@ -1,0 +1,185 @@
+/* Compact decision surface; keep the existing conversation-notices scroll
+   region and the composer in normal flow at every viewport size. */
+.permission-dock:has(.approval-review) {
+  border-inline-start-width: 4px;
+  border-inline-end-width: 2px;
+  padding: 12px 14px;
+}
+.permission-content.approval-review {
+  grid-template-columns: minmax(0, 1fr) max-content;
+  align-items: start;
+  gap: 9px 14px;
+}
+.approval-review .permission-copy { min-width: 0; display: grid; gap: 6px; }
+.approval-review-kicker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 8px;
+  align-items: center;
+  min-width: 0;
+}
+.approval-review-kicker .permission-kicker { font-size: 11px; letter-spacing: .035em; }
+.approval-review-kicker .permission-kicker svg { width: 18px; height: 18px; }
+.approval-impact-badge {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid color-mix(in srgb, var(--ochre) 58%, var(--line));
+  background: color-mix(in srgb, var(--ochre) 10%, var(--raised));
+  color: var(--ochre);
+  border-radius: 5px;
+  padding: 3px 7px;
+  font: 700 11px/1.3 var(--sans);
+}
+.approval-review[data-kind="read"] .approval-impact-badge {
+  color: var(--forest);
+  border-color: color-mix(in srgb, var(--forest) 58%, var(--line));
+  background: color-mix(in srgb, var(--forest) 9%, var(--raised));
+}
+.approval-review[data-kind="delete"] .approval-impact-badge,
+.approval-broad-scope {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 60%, var(--line));
+  background: color-mix(in srgb, var(--danger) 8%, var(--raised));
+}
+.approval-review h3 {
+  font: 750 18px/1.25 var(--sans);
+  color: var(--ink);
+  margin: 0;
+}
+.approval-review-context {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 12px;
+  color: var(--muted);
+  font: 600 11px/1.3 var(--sans);
+}
+.approval-review-context > span, .approval-review-context bdi {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.approval-review-context bdi { color: var(--ink); font-weight: 650; }
+.approval-review p { font-size: 12px; line-height: 1.43; margin: 0; overflow-wrap: anywhere; }
+.approval-review .approval-other-session { color: var(--ochre); font-weight: 750; }
+.approval-review-effect strong, .approval-review-purpose strong, .approval-target-label { color: var(--ink); font-weight: 750; }
+.approval-review-target {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 4px 10px;
+  font-size: 12px;
+  line-height: 1.4;
+  min-width: 0;
+}
+.approval-review-target > div { display: grid; gap: 3px; min-width: 0; }
+.approval-target-value {
+  color: var(--ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: ui-monospace, monospace;
+  font-size: 11px;
+  background: var(--recessed);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 3px 5px;
+}
+.approval-review-more { color: var(--muted); font-size: 11px; }
+.approval-review-purpose bdi { color: var(--ink); }
+.approval-primary { align-self: center; min-width: 0; max-width: 218px; }
+.approval-review .permission-actions { justify-content: end; border-top: 0; padding: 0; gap: 7px; }
+.approval-review .permission-actions button { min-width: 86px; padding: 8px 12px; min-height: 46px; }
+.approval-review #permissionReplyStatus { margin: 7px 0 0; color: var(--muted); font-size: 11px; line-height: 1.4; }
+.approval-review-more-info {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 4px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  border-top: 1px solid var(--line);
+  padding-top: 4px;
+  align-items: start;
+}
+.approval-review-details { border: 1px solid transparent; border-radius: 6px; min-width: 0; }
+.approval-review-details[open] {
+  border-color: var(--line);
+  background: var(--recessed);
+  grid-column: 1 / -1;
+}
+.approval-review-details > summary {
+  min-height: 40px;
+  padding: 9px 6px;
+  cursor: pointer;
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1.35;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+  list-style-position: inside;
+}
+.approval-review-details > summary:hover { color: var(--forest); }
+.approval-review-details > summary:focus-visible,
+.approval-review .approval-confirm:focus-visible,
+.approval-review #permissionReplyStatus:focus-visible,
+.approval-review #permissionReviewTitle:focus-visible {
+  outline: 2px solid var(--forest);
+  outline-offset: 2px;
+}
+.approval-review-detail-body {
+  display: grid;
+  gap: 8px;
+  padding: 0 9px 9px;
+  min-width: 0;
+}
+.approval-technical-list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  min-width: 0;
+}
+.approval-review-field { display: grid; gap: 3px; min-width: 0; }
+.approval-review-field dt {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.35;
+  font-weight: 650;
+}
+.approval-review-field dd { margin: 0; min-width: 0; }
+.approval-review-field pre {
+  font: 11px/1.5 ui-monospace, monospace;
+  padding: 6px 8px;
+  margin: 0;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--raised);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  unicode-bidi: plaintext;
+  max-height: 136px;
+  overflow-y: auto;
+}
+.approval-review .approval-broad-scope { padding: 7px 8px; border-width: 1px; border-style: solid; border-radius: 5px; }
+.approval-confirm {
+  justify-self: start;
+  min-height: 46px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--ochre);
+  background: color-mix(in srgb, var(--ochre) 8%, var(--raised));
+  color: var(--ink);
+  font: 700 12px/1.4 var(--sans);
+  cursor: pointer;
+}
+.approval-confirm:disabled { opacity: .65; cursor: not-allowed; }
+@media (max-width: 720px) {
+  .permission-dock:has(.approval-review) { padding: 10px 11px; }
+  .permission-content.approval-review { grid-template-columns: minmax(0, 1fr); gap: 7px; }
+  .approval-primary { max-width: none; }
+  .approval-review .permission-actions { justify-content: stretch; }
+  .approval-review .permission-actions button { flex: 1 1 88px; }
+  .approval-review-more-info { grid-template-columns: minmax(0, 1fr); }
+  .approval-review-details > summary { min-height: 44px; }
+  .approval-review h3 { font-size: 16px; }
+  .approval-review-target { grid-template-columns: minmax(0, 1fr); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .permission-dock:has(.approval-review), .approval-review * { animation: none !important; transition: none !important; }
+}

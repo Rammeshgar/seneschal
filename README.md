@@ -8,7 +8,7 @@ Seneschal gives OpenCode a personal workspace on Windows and WSL: per-session mo
 
 This is a public beta. It is useful today, but it is not a replacement for understanding which model provider you are using or what an approved tool action can change.
 
-**New here? Start with the [user guide](docs/USER-GUIDE.md).** It covers permissions, voice, the companion, Activity, phone access and everyday workflows. Download the Windows/WSL installer from the [releases page](https://github.com/Rammeshgar/seneschal/releases). This source is Beta 26.
+**New here? Start with the [user guide](docs/USER-GUIDE.md).** It covers permissions, memory, voice, the companion, Activity, phone access and everyday workflows. Download the Windows/WSL installer from the [releases page](https://github.com/Rammeshgar/seneschal/releases). This source is Beta 27.
 
 ## What it is
 
@@ -41,6 +41,7 @@ The optional [live Agenttrail Map](docs/agenttrail-map.md) visualizes observed s
 - A secure local proxy in front of OpenCode's server
 - A Windows launcher for an OpenCode installation inside WSL
 - A visual editor for persona, general instructions, project instructions, roles, and reusable skills
+- Local, opt-in [personalization and memory](docs/MEMORY-AND-APPROVALS.md), with project and provider controls and understandable approval cards
 - A permission-oriented workspace where Plan is read-only and Build asks before changes by default
 - A persistent Agent Board that can turn one selected plan response into an automatically designed team, then coordinate model-specific workers through explicit dependencies, visible rework requests, and a responsible supervisor
 - A local VS Code bridge plus an optional in-editor Seneschal panel with project sessions, connected models, Plan/Build modes, explicit code context, tool activity, and edit review

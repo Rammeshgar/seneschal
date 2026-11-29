@@ -107,6 +107,10 @@ const staticFiles = new Map([
   ['/workspace/guide.js', ['guide.js', 'application/javascript; charset=utf-8']],
   ['/workspace/creator.js', ['creator.js', 'application/javascript; charset=utf-8']],
   ['/workspace/creator.css', ['creator.css', 'text/css; charset=utf-8']],
+  ['/workspace/memory.js', ['memory.js', 'application/javascript; charset=utf-8']],
+  ['/workspace/memory.css', ['memory.css', 'text/css; charset=utf-8']],
+  ['/workspace/approval-review.js', ['approval-review.js', 'application/javascript; charset=utf-8']],
+  ['/workspace/approval-review.css', ['approval-review.css', 'text/css; charset=utf-8']],
   ["/", ["index.html", "text/html; charset=utf-8"]],
   ["/index.html", ["index.html", "text/html; charset=utf-8"]],
   ["/workspace/styles.css", ["styles.css", "text/css; charset=utf-8"]],
@@ -1033,7 +1037,109 @@ const maintenance = require('./scripts/maintenance-server').createMaintenance({ 
 const phoneAccess = require('./scripts/phone-access-control.cjs').createPhoneAccessControl({ port: publicPort });
 const nvidiaSpeech = require('./scripts/nvidia-speech.cjs').createNvidiaSpeech({ authFile: path.win32.join(wslHome, '.local', 'share', 'opencode', 'auth.json') });
 
+// The host owns scoped memory retrieval. The existing loopback engine and
+// permission preflight stay authoritative; this sends only one ordinary prompt.
+function memoryEngineRequest({method, url, body, limit = 1024 * 1024}) {
+  return new Promise((resolve, reject) => {
+    if (!['GET','POST'].includes(method) || !/^\/session\/ses[A-Za-z0-9_-]+(?:\/message|\/prompt_async)?(?:\?|$)/.test(url)) return reject(new Error('Invalid memory conversation route.'));
+    const payload = body === undefined ? null : Buffer.from(JSON.stringify(body));
+    const headers = {authorization:upstreamAuthorization,accept:'application/json','accept-encoding':'identity'};
+    if(payload) Object.assign(headers,{'content-type':'application/json','content-length':payload.length});
+    const engine = http.request({hostname:host,port:upstreamPort,path:url,method,headers,timeout:method==='GET'?4500:12000}, reply=>{
+      const chunks=[]; let total=0;
+      reply.on('data',chunk=>{total+=chunk.length;if(total>limit) reply.destroy(new Error('Conversation response exceeds memory review limit.')); else chunks.push(chunk);});
+      reply.on('error',reject);
+      reply.on('end',()=>{
+        let data=null;
+        if(chunks.length) { try { data=JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch {} }
+        resolve({status:reply.statusCode,data});
+      });
+    });
+    engine.on('timeout',()=>engine.destroy(new Error('OpenCode did not confirm this request.')));
+    engine.on('error',reject); engine.end(payload || undefined);
+  });
+}
+const memoryDirectory = path.join(dataDirectory,'memory');
+const memoryStore = require('./scripts/memory-store.cjs').createMemoryStore({directory:memoryDirectory});
+let memoryProtection;
+async function ensureMemoryProtection(create = false) {
+  if(!fs.existsSync(memoryDirectory) && !create) return true; // Off and untouched creates no data.
+  if(!memoryProtection) {
+    const work=(async()=>{
+      try {
+        if(!fs.existsSync(memoryDirectory)) fs.mkdirSync(memoryDirectory,{mode:0o700});
+        const item=fs.lstatSync(memoryDirectory);
+        if(!item.isDirectory() || item.isSymbolicLink()) throw Error('Invalid memory location.');
+        await require('./scripts/backup-manager.cjs').protect(memoryDirectory);
+        return true;
+      } catch {return false;}
+    })();
+    memoryProtection=work;
+    work.then(ok=>{if(!ok&&memoryProtection===work)memoryProtection=null;});
+  }
+  return memoryProtection;
+}
+const memory = require('./scripts/memory-integration.cjs').createMemoryIntegration({
+  store:memoryStore,distribution:wslDistribution,engineRequest:memoryEngineRequest,
+  localModel(model) {
+    // Only the app-managed local Bonsai model is treated as verified local.
+    if(model.providerID!=='bonsai' || model.modelID!=='ternary-bonsai-27b') return false;
+    try {const config=JSON.parse(fs.readFileSync(openCodeConfigFile,'utf8').replace(/^\uFEFF/,''));return config.provider?.bonsai?.options?.baseURL===`http://${wslHostAddress}:${prismPort}/v1`;} catch {return false;}
+  },
+  isInternalSession(session) { const board=readAgentBoard(); return board?.architectSessionID===session.id || !!board?.agents?.some(agent=>!agent.imported && agent.sessionID===session.id); }
+});
+const memoryRoutes = new Set(['/workspace/memory/state','/workspace/memory/mutate','/workspace/memory/session','/workspace/memory/send','/workspace/memory/history']);
+function readMemoryJson(request, limit) {
+  return new Promise((resolve,reject)=>{
+    const chunks=[]; let total=0, exceeded=false;
+    request.on('data',chunk=>{total+=chunk.length;if(total>limit){exceeded=true;chunks.length=0;}else if(!exceeded)chunks.push(chunk);});
+    request.on('end',()=>{
+      if(exceeded) return reject(Object.assign(new Error('Memory request is too large. Reduce attachments and retry.'),{statusCode:413,notSent:true}));
+      try {resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));} catch {reject(Object.assign(new Error('Invalid JSON request.'),{statusCode:400,notSent:true}));}
+    });
+    request.on('error',reject);
+  });
+}
+async function handleMemory(request,response,pathname) {
+  const remote=request.headers['x-seneschal-phone-memory']==='1' && request.headers.origin===undefined &&
+    request.headers.host===`127.0.0.1:${publicPort}` && ['127.0.0.1','::ffff:127.0.0.1'].includes(request.socket.remoteAddress);
+  try {
+    const phoneAllowed=pathname==='/workspace/memory/session'||pathname==='/workspace/memory/send';
+    if(remote && (!phoneAllowed || (request.method==='POST' && request.headers['content-type']!=='application/json'))) return json(response,403,{error:'Manage personal memory on this PC.',notSent:true});
+    if(!remote) {
+      try {localPreferenceBoundary(request,publicPort);} catch {return json(response,403,{error:'Memory settings require a local same-origin Seneschal session.',notSent:true});}
+    }
+    if(pathname==='/workspace/memory/state' && request.method==='GET'){
+      if(!await ensureMemoryProtection())return json(response,503,{error:'The local memory folder could not be privately protected. Memory remains unavailable; ordinary conversations still work.'});
+      return json(response,200,memory.snapshot());
+    }
+    if(pathname==='/workspace/memory/session' && request.method==='GET'){
+      const query=new URL(request.url,`http://127.0.0.1:${publicPort}`).searchParams;
+      if(!await ensureMemoryProtection())return json(response,200,{available:false,settings:{mode:'off',use:false,learn:false,allowPhone:false},noMemory:true,lastUsed:null,projectKey:null});
+      return json(response,200,await memory.sessionInfo({sessionId:query.get('sessionId')||undefined,directory:query.get('directory')||undefined,remote}));
+    }
+    if(request.method!=='POST')return json(response,405,{error:'Method not allowed.',notSent:true});
+    const body=await readMemoryJson(request,pathname==='/workspace/memory/send'?(remote?8*1024*1024:64*1024*1024):pathname==='/workspace/memory/mutate'?4*1024*1024:256*1024);
+    if(!body || typeof body!=='object' || Array.isArray(body))return json(response,400,{error:'Invalid memory request.',notSent:true});
+    if(pathname==='/workspace/memory/send'){
+      let timer;
+      const protectedStore=await Promise.race([ensureMemoryProtection(),new Promise(resolve=>{timer=setTimeout(()=>resolve(false),2000);})]);
+      clearTimeout(timer);
+      return json(response,200,await memory.send({...body,remote,memoryUnavailable:!protectedStore}));
+    }
+    if(!await ensureMemoryProtection(true))return json(response,503,{error:'The local memory folder could not be privately protected. No memory change was made.',notSent:true});
+    if(pathname==='/workspace/memory/session')return json(response,200,await memory.setSession({...body,remote}));
+    if(pathname==='/workspace/memory/mutate' && !remote)return json(response,200,await memory.mutate(body));
+    if(pathname==='/workspace/memory/history' && !remote)return json(response,200,await memory.reviewHistory(body));
+    return json(response,405,{error:'Action not available.',notSent:true});
+  } catch(error) {
+    const status=error.statusCode>=400&&error.statusCode<=599?error.statusCode:503;
+    return json(response,status,{error:error.statusCode?error.message:pathname==='/workspace/memory/send'?'OpenCode did not confirm message delivery. Check this conversation before sending again.':'Memory service could not complete this request.',notSent:error.notSent===true||pathname!=='/workspace/memory/send'});
+  }
+}
+
 function handleWorkspaceEndpoint(request, response, pathname) {
+  if (pathname.startsWith('/workspace/memory/') && memoryRoutes.has(pathname)) { void handleMemory(request,response,pathname); return true; }
   // Remains behind the existing authenticated workspace router. In addition,
   // require the same PC-local, same-origin JSON boundary as Activity settings.
   if (pathname === '/workspace/project-desk/agenttrail') {

@@ -346,7 +346,8 @@ test('voice request IDs preserve the engine layout and ordering; waiting begins 
   const f = talkFixture(true), first = f.context.nextVoiceMessageID(), second = f.context.nextVoiceMessageID();
   assert.match(first, /^msg_[0-9a-f]{12}[0-9A-Za-z]{14}$/); assert.ok(second > first);
   const app = fs.readFileSync(path.join(__dirname, '../app/app.js'), 'utf8');
-  assert.match(app, /messageID: voiceMessageID, model:/);
+  assert.match(app, /submittedMessageID = voiceMessageID \|\|/);
+  assert.match(app, /messageID: submittedMessageID, model:/);
   assert.match(app, /if \(options.voice\) beginConversationTurn\(session, voiceMessageID\)/);
   assert.doesNotMatch(app, /refreshMessages\(true\)\.then\(speakLatestAssistant\)/);
   assert.doesNotMatch(app, /if \(options.voice\) state.voiceAwaitingResponse = true/);

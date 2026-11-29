@@ -20,11 +20,15 @@ Use **Plan** to understand a task before changing files, **Build** to carry it o
 
 ## Understand decisions before approving them
 
-Open **Permissions → Manage** to choose the policy. Tool availability and tool approval are separate: making an integration available does not grant permission to use it. Review the requested action on each approval card. **Allow once** applies to that request; **Always** remembers a choice for the session; **Reject** denies it.
+Open **Permissions → Manage** to choose the policy. Tool availability and tool approval are separate: making an integration available does not grant permission to use it. The approval card describes the reported action, its target, the agent's stated purpose when supplied, and possible impact; technical details remain expandable. **Allow once** applies to the pending request; **Reject** denies it. **Remember approval** is secondary and only enabled when the installed engine scope is verified. On tested V1 engines, matching requests in the same actual working directory may be covered across chats until the engine restarts, so review and confirm the exact patterns before saving. Optional local voice approval alerts are device-specific and honor the speaker mute control.
 
 An older conversation may have saved blanket tool overrides. Seneschal asks before migrating them and stops if the migration cannot be confirmed. Cancel preserves the draft and sends nothing. That migration dialog is different from the approval for the next tool action. See [permission correction](PERMISSION-OVERRIDES.md).
 
 Questions are separate again: an agent can pause to ask for information without requesting a tool permission. Answer or dismiss the specific question card. See [question controls](QUESTION-CONTROLS.md).
+
+### Personalization & Memory
+
+Open **Memory** beside the input, through Workspace, or Settings. It is off until you choose otherwise. **Manual** saves only explicit entries; **Assisted** offers local suggestions for review after completed messages; **Automatic** additionally saves only narrowly recognized low-risk preferences. Use and learn are independent. Select provider sharing, project scope, and No memory for a conversation. Review exactly which memories were added to the last managed prompt. See [memory and approvals](MEMORY-AND-APPROVALS.md) for privacy, compatibility, and recovery details.
 
 ## Keep the conversation comfortable
 

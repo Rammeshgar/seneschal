@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.1-beta.27 — 2026-11-29
+
+- Add local, opt-in Personalization & Memory: editable global and project notes, manual/assisted/automatic modes, provider selection, reviewable suggestions, no-memory conversations and explicit selected-chat review.
+- Add evidence-based approval summaries, collapsible technical details, separate verified remembered-approval confirmation and optional local voice alerts.
+- Keep existing access policies, OpenCode configuration and update recovery; memory is independent of installed models and does not add paid background requests.
+
 ## 0.2.1-beta.26 — 2026-11-29
 
 - Correct Windows updater handoff: the original desktop launcher remains alive, installs the verified package after the host exits, and starts the host again.

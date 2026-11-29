@@ -49,6 +49,9 @@ function requestBoundary(req, config) {
 }
 
 function allowedRoute(method, pathname) {
+  if (method === 'GET' && ['/workspace/approval-review.js','/workspace/approval-review.css','/workspace/memory.js','/workspace/memory.css'].includes(pathname)) return true;
+  if (pathname === '/workspace/memory/session') return ['GET','POST'].includes(method);
+  if (pathname === '/workspace/memory/send') return method === 'POST';
   if (method === 'GET' && /^\/workspace\/(?:wallpapers\.(?:js|css)|wallpapers\/(?:legacy-worlds|citylight-world|afterlight-worlds|afterlight-engine)\.js)$/.test(pathname)) return true;
   if (method === 'GET' && /^\/workspace\/(?:ares(?:-scene)?\.js|ares\.css|assets\/ares\/(?:ares\.glb|three\.module\.js|GLTFLoader\.js|BufferGeometryUtils\.js))$/.test(pathname)) return true;
   if (method === 'GET' && pathname === '/workspace/nvidia-speech.js') return true;

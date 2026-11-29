@@ -12,6 +12,7 @@ $sourceFiles += @('app/pairing.js')
 $sourceFiles += @('app/workspace-controls.js','app/workspace-controls.css')
 $sourceFiles += @('app/workspace-layout.js', 'app/workspace-layout.css', 'app/guide.js', 'app/appearance.js', 'app/extensions-schema.js', 'app/creator.js', 'app/creator.css', 'scripts/extensions-manager.cjs', 'tests/extensions.test.js')
 $sourceFiles += @('scripts/local-settings.cjs', 'scripts/opencode-location.cjs', 'scripts/project-desk-feed.cjs', 'scripts/project-desk-usage.cjs')
+$sourceFiles += @('app/approval-review.js','app/approval-review.css','app/memory.js','app/memory.css','scripts/memory-store.cjs','scripts/memory-integration.cjs','tests/approval-review.test.js','tests/memory-store.test.js','tests/memory-integration.test.js')
 $image = 'node:22-bookworm-slim'
 $dockerPath = (Get-Command docker.exe -ErrorAction Stop).Source
 $containerId = $null
@@ -40,7 +41,7 @@ try {
   }
   # Only these new files are mounted. No real data, project folder, credentials, or Docker socket.
   # PID 1 is a trusted image watchdog: its exit tears down the entire process namespace.
-  $arguments += @('--entrypoint=/usr/bin/timeout', $image, '--signal=KILL', '55s', 'env', '-i', 'PATH=/usr/local/bin:/usr/bin:/bin', 'HOME=/scratch', 'TMPDIR=/scratch', 'XDG_CACHE_HOME=/scratch', 'node', '--test', '/code/tests/private-access.test.js', '/code/tests/moli.test.js', '/code/tests/questions.test.js', '/code/tests/activity-startup.test.js', '/code/tests/backups.test.js', '/code/tests/nvidia-speech.test.js', '/code/tests/ares.test.js', '/code/tests/wallpapers-host.test.js', '/code/tests/original-motion-controls.test.js', '/code/tests/extensions.test.js')
+  $arguments += @('--entrypoint=/usr/bin/timeout', $image, '--signal=KILL', '55s', 'env', '-i', 'PATH=/usr/local/bin:/usr/bin:/bin', 'HOME=/scratch', 'TMPDIR=/scratch', 'XDG_CACHE_HOME=/scratch', 'node', '--test', '--test-reporter=spec', '/code/tests/private-access.test.js', '/code/tests/moli.test.js', '/code/tests/questions.test.js', '/code/tests/activity-startup.test.js', '/code/tests/backups.test.js', '/code/tests/nvidia-speech.test.js', '/code/tests/ares.test.js', '/code/tests/wallpapers-host.test.js', '/code/tests/original-motion-controls.test.js', '/code/tests/extensions.test.js','/code/tests/approval-review.test.js','/code/tests/memory-store.test.js','/code/tests/memory-integration.test.js')
   $created = & $dockerPath @arguments
   if ($LASTEXITCODE -ne 0 -or $created -notmatch '^[a-f0-9]{64}$') { throw 'Isolated fixture container could not be created.' }
   $containerId = $created.Trim()
@@ -84,7 +85,7 @@ try {
   }
   $clientProcess.WaitForExit()
   $containerExit = & $dockerPath inspect --format '{{.State.ExitCode}}' $containerId
-  if ($LASTEXITCODE -ne 0 -or $clientProcess.ExitCode -ne 0 -or $containerExit -ne '0' -or $output.ToString() -notmatch '# fail 0') { Write-Host $output.ToString(); throw 'Fixture checks failed. Private access remains unqualified.' }
+  if ($LASTEXITCODE -ne 0 -or $clientProcess.ExitCode -ne 0 -or $containerExit -ne '0' -or $output.ToString() -notmatch '(?m)^.*\bfail 0\s*$') { Write-Host $output.ToString(); throw 'Fixture checks failed. Private access remains unqualified.' }
   $hashes = @{}
   foreach ($name in $sourceFiles) {
     $hashes[$name] = (Get-FileHash -LiteralPath (Join-Path $repoDirectory $name) -Algorithm SHA256).Hash.ToLowerInvariant()

@@ -23,6 +23,7 @@ qualifiedFiles.push('app/pairing.js');
 qualifiedFiles.push('app/workspace-controls.js','app/workspace-controls.css');
 qualifiedFiles.push('app/workspace-layout.js', 'app/workspace-layout.css', 'app/guide.js', 'app/appearance.js', 'app/extensions-schema.js', 'app/creator.js', 'app/creator.css', 'scripts/extensions-manager.cjs', 'tests/extensions.test.js');
 qualifiedFiles.push('scripts/local-settings.cjs', 'scripts/opencode-location.cjs', 'scripts/project-desk-feed.cjs', 'scripts/project-desk-usage.cjs');
+qualifiedFiles.push('app/approval-review.js','app/approval-review.css','app/memory.js','app/memory.css','scripts/memory-store.cjs','scripts/memory-integration.cjs','tests/approval-review.test.js','tests/memory-store.test.js','tests/memory-integration.test.js');
 const readJson = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 
 function requireQualification() {

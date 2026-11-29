@@ -361,8 +361,12 @@
     const response = await fetch(path, init);
     if (!response.ok) {
       const detail = await response.text().catch(() => "");
-      try { throw new Error(JSON.parse(detail).error || detail); }
-      catch (error) { if (error instanceof SyntaxError) throw new Error(detail || `${response.status} ${response.statusText}`); throw error; }
+      let parsed;
+      try { parsed = JSON.parse(detail); } catch {}
+      const error = new Error(parsed?.error || detail || `${response.status} ${response.statusText}`);
+      error.status = response.status;
+      if (parsed?.notSent === true) error.notSent = true;
+      throw error;
     }
     return response.status === 204 ? null : response.json();
   }
@@ -1355,6 +1359,7 @@
     if (selectedSession()) rememberSessionModel(); else storage.set("atelier-model", value);
     renderModelPicker(); renderModelCapability(); renderModelVariants(); renderUsage(); closeModelPicker();
     const model = selectedModel();
+    syncMemoryContext();
     if (model?.providerID === "opencode" && model.id === "deepseek-v4-flash-free") toast("DeepSeek V4 Flash Free is currently returning provider outages. Seneschal will stop repeated 503 retries.", "warn");
   }
 
@@ -3037,6 +3042,14 @@
       els.composerProject.replaceChildren(document.createTextNode('Project: '), name);
     } else els.composerProject.textContent = 'No project selected';
     els.send.disabled = !state.currentDirectory || !state.models.length;
+    syncMemoryContext();
+  }
+
+  function syncMemoryContext() {
+    if (!window.SeneschalMemory) return;
+    const session = selectedSession(), model = selectedModel();
+    const providers = [...new Map(state.models.map(item => [item.providerID, {id:item.providerID,label:item.providerName||item.providerID}])).values()];
+    window.SeneschalMemory.updateContext({ sessionId:session?.id||'', project:session?.directory||state.currentDirectory||'', projectLabel:session?.directory ? projectLabel(session.directory) : '', providerID:model?.providerID||'', providers, connected:!!model, internal:!!session && isBoardSession(session) });
   }
 
   function renderPermissions() {
@@ -3045,18 +3058,52 @@
     if (typeof syncCompactPermissionBadge === "function") syncCompactPermissionBadge(pending);
     const permission = pending.find((item) => !state.currentSessionID || item.sessionID === state.currentSessionID) || pending[0];
     els.permissionDock.hidden = !permission;
-    if (!permission) { if (hadFocus) els.prompt.focus({ preventScroll: true }); return; }
+    if (!permission) { window.SeneschalApprovalReview?.clear(els.permissionDock); if (hadFocus) els.prompt.focus({ preventScroll: true }); return; }
     const options = $('#composerOptions'), voiceOptions = $('#voiceOptionsPanel');
     if (options) options.open = false;
     if (voiceOptions?.matches(':popover-open')) voiceOptions.hidePopover();
+    const action = state.permissionReplies.get(permission.id);
+    const review = window.SeneschalApprovalReview;
+    const context = (item, engineHealth = state.health) => {
+      const session = state.sessions?.find(candidate => candidate.id === item.sessionID);
+      const directory = session?.projectDirectory || session?.directory;
+      return { session, project: directory && typeof projectLabel === "function" ? projectLabel(directory) : directory,
+        currentSessionID: state.currentSessionID, engineHealth };
+    };
+    if (review) {
+      review.mount(els.permissionDock, permission, {
+        ...context(permission), count: pending.length, action,
+        reply: replyPermission, check: checkPermissionReply, redraw: renderPermissions,
+        verifyRememberedScope: async (item, fingerprint) => {
+          const original = review.describe(item, context(item));
+          if (!original.scope || original.fingerprint !== fingerprint) return false;
+          const directory = original.scope.directory;
+          const [health, confirmedSession, confirmedRequests] = await Promise.all([
+            permissionRequest("/global/health", { noDirectory: true }),
+            permissionRequest(`/session/${encodeURIComponent(item.sessionID)}`, { directory }),
+            permissionRequest("/permission", { directory })
+          ]);
+          const latest = state.permissions.find(candidate => candidate.id === item.id && candidate.sessionID === item.sessionID);
+          const engineRequest = Array.isArray(confirmedRequests) && confirmedRequests.find(candidate => candidate.id === item.id && candidate.sessionID === item.sessionID);
+          if (!latest || state.permissionReplies.has(item.id) || health?.healthy !== true ||
+              health.version !== state.health?.version || confirmedSession?.id !== item.sessionID ||
+              confirmedSession.directory !== directory || !engineRequest) return false;
+          const model = review.describe(latest, context(latest, health));
+          const confirmed = review.describe(engineRequest, context(engineRequest, health));
+          return Boolean(model.scope && confirmed.scope && model.fingerprint === fingerprint && confirmed.fingerprint === fingerprint);
+        }
+      });
+      return;
+    }
+    // A missing review asset must not leave an unsafe persistent choice or
+    // block basic, explicit decisions while the user refreshes the interface.
     const patterns = permission.patterns || permission.pattern;
     const pattern = Array.isArray(patterns) ? patterns.join("\n") : patterns || permission.title || "";
     const title = permission.title || permission.permission || permission.type || "Tool action";
-    const action = state.permissionReplies.get(permission.id);
     const locked = action?.status === "pending" || action?.status === "uncertain";
     const busy = action?.status === "pending" || Boolean(action?.checking);
     const message = action?.status === "pending" ? "Sending your decision…" : action?.checking ? "Checking approval status… No decision is being sent." : action?.status === "uncertain" ? (action.message || "Could not confirm your reply. Nothing was resent. Check status before trying again.") : "Choose a decision. No action is approved automatically.";
-    els.permissionDock.innerHTML = `<div class="permission-content"><div class="permission-copy"><span class="permission-kicker"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6l8-3Z"/><path d="M12 8v5m0 3h.01"/></svg>Permission required${pending.length > 1 ? ` · ${pending.length} waiting` : ""}</span><h3>${escapeHTML(title)}</h3>${pattern ? `<pre class="permission-pattern" tabindex="0" aria-label="Requested action">${escapeHTML(pattern)}</pre>` : ""}<p>Review this action before it can continue.</p><p id="permissionReplyStatus" role="status" aria-live="polite" aria-atomic="true">${escapeHTML(message)}</p></div><div class="permission-actions" aria-busy="${busy}"><button type="button" class="reject" data-reply="reject" aria-describedby="permissionReplyStatus"${locked ? " disabled" : ""}>Reject</button><button type="button" data-reply="always" title="Remember this approval for this session" aria-describedby="permissionReplyStatus"${locked ? " disabled" : ""}>Always</button><button type="button" class="allow" data-reply="once" aria-describedby="permissionReplyStatus"${locked ? " disabled" : ""}>Allow once</button>${action?.status === "uncertain" ? `<button type="button" data-check-permission aria-describedby="permissionReplyStatus"${busy ? " disabled" : ""}>Check status</button>` : ""}</div></div>`;
+    els.permissionDock.innerHTML = `<div class="permission-content"><div class="permission-copy"><span class="permission-kicker"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6l8-3Z"/><path d="M12 8v5m0 3h.01"/></svg>Permission required${pending.length > 1 ? ` · ${pending.length} waiting` : ""}</span><h3>${escapeHTML(title)}</h3>${pattern ? `<details><summary>Technical details</summary><pre class="permission-pattern" aria-label="Requested action">${escapeHTML(pattern)}</pre></details>` : ""}<p>The full approval review could not load. Refresh for a clearer explanation.</p><p id="permissionReplyStatus" role="status" aria-live="polite" aria-atomic="true">${escapeHTML(message)}</p></div><div class="permission-actions" aria-busy="${busy}"><button type="button" class="reject" data-reply="reject" aria-describedby="permissionReplyStatus"${locked ? " disabled" : ""}>Reject</button><button type="button" class="allow" data-reply="once" aria-describedby="permissionReplyStatus"${locked ? " disabled" : ""}>Allow once</button>${action?.status === "uncertain" ? `<button type="button" data-check-permission aria-describedby="permissionReplyStatus"${busy ? " disabled" : ""}>Check status</button>` : ""}</div></div>`;
     $$('[data-reply]', els.permissionDock).forEach((button) => button.addEventListener("click", () => replyPermission(permission, button.dataset.reply)));
     $('[data-check-permission]', els.permissionDock)?.addEventListener("click", () => checkPermissionReply(permission));
     if (hadFocus) {
@@ -3217,7 +3264,7 @@
     updateConversationClearance();
   }
 
-  async function submitSessionInput(sessionID, directory, body, onReady = () => {}, route = "prompt_async", externalSignal) {
+  async function submitSessionInput(sessionID, directory, body, onReady = () => {}, route = "prompt_async", externalSignal, memoryInput) {
     if (state.promptSubmissions.has(sessionID)) throw new Error("This conversation is already submitting a request. Wait before sending again.");
     if (Object.values(body.tools || {}).some(value => value !== false)) throw new Error("Tool approvals cannot be granted by a prompt.");
     state.promptSubmissions.add(sessionID);
@@ -3230,8 +3277,8 @@
       const cancel = () => controller.abort();
       if (externalSignal?.aborted) throw new DOMException('Cancelled', 'AbortError');
       externalSignal?.addEventListener('abort', cancel, { once: true });
-      const timer = setTimeout(() => controller.abort(), 15000);
-      try { return await api(route, { ...input, signal: controller.signal }); }
+      const timer = setTimeout(() => controller.abort(), input.managedMemory ? 20000 : 15000);
+      try { return await (input.managedMemory ? workspace(route, { ...input, signal:controller.signal }) : api(route, { ...input, signal: controller.signal })); }
       catch (error) {
         if (externalSignal?.aborted) throw new DOMException('Cancelled', 'AbortError');
         if (error.name === "AbortError") throw new Error("The PC did not respond in time. Check this conversation before trying again.");
@@ -3268,8 +3315,16 @@
       }
       onReady();
       // No retries: an uncertain response must never submit the prompt twice.
-      try { return await request(`${endpoint}/${route}`, { ...options, method: "POST", body }); }
-      catch (error) { error.inputMayHaveReachedEngine = true; throw error; }
+      try {
+        if(memoryInput && route==="prompt_async") {
+          const result=await request('/workspace/memory/send',{managedMemory:true,method:'POST',body:{sessionId:sessionID,directory,body,authoredText:memoryInput.authoredText}});
+          window.SeneschalMemory?.setUsed(result);
+          if(result?.note) toast(result.note,'warn');
+          return result;
+        }
+        return await request(`${endpoint}/${route}`, { ...options, method: "POST", body });
+      }
+      catch (error) { if(!error.notSent) error.inputMayHaveReachedEngine = true; throw error; }
     } finally {
       state.promptSubmissions.delete(sessionID);
     }
@@ -3315,6 +3370,10 @@
     if (state.mediaRecorder) { toast("Finish the recording under Voice before sending.", "warn"); return; }
     let clean = text.trim();
     if (!clean && !state.attachments.length) return;
+    if (!state.attachments.length && window.SeneschalMemory && await window.SeneschalMemory.handleCommand(clean)) {
+      els.prompt.value=""; autoSizePrompt(); return true;
+    }
+    const authoredText = clean;
     if (!state.attachments.length && /^\/chatgpt\s*$/i.test(clean)) {
       els.prompt.value = "";
       autoSizePrompt();
@@ -3374,15 +3433,17 @@
       return { type: "file", mime: type, filename: name, url: data };
     })];
     if (clean) parts.push({ type: "text", text: clean });
+    const managedMemory = Boolean(window.SeneschalMemory && !isBoardSession(session));
     const voiceMessageID = options.voice ? nextVoiceMessageID() : undefined;
-    const optimistic = { info: { id: voiceMessageID || `local-${Date.now()}`, role: "user", time: { created: Date.now() } }, parts };
+    const submittedMessageID = voiceMessageID || (managedMemory ? nextVoiceMessageID() : undefined);
+    const optimistic = { info: { id: submittedMessageID || `local-${Date.now()}`, role: "user", time: { created: Date.now() } }, parts };
     const pendingAttachments = [...state.attachments];
     setPromptDeliveryStatus();
     try {
       const toolOverrides = promptToolRestrictions(state.selectedAgent === "chat" ? "chat" : "build");
       const requestAgent = state.selectedAgent === "chat" ? "build" : state.selectedAgent;
       await submitSessionInput(session.id, session.directory, {
-        messageID: voiceMessageID, model: { providerID: model.providerID, modelID: model.id }, variant: state.selectedVariants[model.value] || undefined, tools: toolOverrides, agent: requestAgent, system: runtimeInstructionSystem() || undefined, parts
+        messageID: submittedMessageID, model: { providerID: model.providerID, modelID: model.id }, variant: state.selectedVariants[model.value] || undefined, tools: toolOverrides, agent: requestAgent, system: runtimeInstructionSystem() || undefined, parts
       }, () => {
         if (options.voice) beginConversationTurn(session, voiceMessageID);
         state.messages.push(optimistic);
@@ -3394,7 +3455,7 @@
         renderAttachments(); renderHeader(); renderMessages(true);
         autoSizePrompt(); updateConversationClearance();
         if (window.ResizeObserver && !state.composerObserver) { state.composerObserver = new ResizeObserver(updateConversationClearance); state.composerObserver.observe(els.form); }
-      });
+      }, "prompt_async", undefined, managedMemory ? { authoredText:pendingAttachments.length ? '' : authoredText.slice(0,4000) } : undefined);
       if (browserTaskRequested && state.browserRuntime?.visible) focusBrowserWindowSoon();
       log("prompt.accepted", `${model.providerID}/${model.id}`);
       setTimeout(() => refreshMessages(true), 250);
@@ -3804,7 +3865,7 @@
         if (state.permissionReplies.get(permission.id)?.status === "resolved") return;
         state.permissionMisses[permission.id] = 0;
         const index = state.permissions.findIndex((item) => item.id === permission.id);
-        if (index >= 0) state.permissions[index] = permission; else state.permissions.push(permission);
+        if (index >= 0) state.permissions[index] = permission; else { state.permissions.push(permission); maybeAnnounceApproval(); }
         renderPermissions();
         toast("Approval required — review the request above the message box.", "warn");
       } else if (payload.type === "permission.replied") {
@@ -3858,6 +3919,22 @@
         if (id !== requestID && action.status === "resolved") state.permissionReplies.delete(id);
       }
     }
+  }
+
+  function maybeAnnounceApproval() {
+    if(!storage.get('seneschal-approval-voice-alerts',false) || state.voiceSpeakerMuted || state.conversationMode || state.voiceSpeaking || state.speechRecognition || state.mediaRecorder || !window.speechSynthesis || window.speechSynthesis.speaking || window.speechSynthesis.pending) return;
+    try {
+      const locale=document.documentElement.lang==='fa'?'fa':'en';
+      const voice=window.speechSynthesis.getVoices().find(item=>item.localService===true && String(item.lang).toLowerCase().startsWith(locale));
+      if(!voice) return; // Never switch to a cloud speech provider for this alert.
+      const utterance=new SpeechSynthesisUtterance(locale==='fa'?'یک درخواست مجوز منتظر شماست.':'An approval is waiting for your review.');
+      utterance.voice=voice; utterance.lang=voice.lang; utterance.rate=0.95;
+      state.approvalAnnouncing=true;
+      window.SeneschalAres?.setState('Speaking');
+      const finish=()=>{state.approvalAnnouncing=false;if(!state.conversationMode)window.SeneschalAres?.setState('Idle');};
+      utterance.onend=finish;utterance.onerror=finish;
+      window.speechSynthesis.speak(utterance);
+    } catch {state.approvalAnnouncing=false;}
   }
 
   async function checkPermissionReply(permission) {
@@ -4013,6 +4090,7 @@
 
   function setVoiceSpeakerMuted(muted) {
     state.voiceSpeakerMuted = Boolean(muted);
+    if(state.voiceSpeakerMuted && state.approvalAnnouncing){state.approvalAnnouncing=false;window.speechSynthesis?.cancel();if(!state.conversationMode)window.SeneschalAres?.setState('Idle');}
     if (state.voiceSpeakerMuted && state.voiceSpeaking) {
       // Invalidate this playback first: cancellation callbacks cannot restart it.
       clearConversationTurn(); state.voiceSpeaking = false;
@@ -4850,6 +4928,8 @@
     });
     $("#exitMessageMaximizeButton").addEventListener("click", exitMaximizedMessage);
     $("#approvalPolicyForm").addEventListener("submit", saveApprovalSettings);
+    const approvalAlerts=$("#approvalVoiceAlerts");
+    if(approvalAlerts){approvalAlerts.checked=storage.get('seneschal-approval-voice-alerts',false);approvalAlerts.addEventListener('change',()=>storage.set('seneschal-approval-voice-alerts',approvalAlerts.checked));}
     $("#approvalCancelButton").addEventListener("click", () => els.approvalDialog.close());
     $("#settingsBackupsButton").addEventListener("click", backupNow);
     $("#backupStatusButton").addEventListener("click", refreshBackupStatus);
@@ -6403,6 +6483,9 @@ Sending your decision…|در حال ارسال تصمیم شما…
 Checking approval status… No decision is being sent.|در حال بررسی وضعیت اجازه… تصمیمی ارسال نمی‌شود.
 Could not confirm your reply. Nothing was resent. Check status before trying again.|پاسخ شما تأیید نشد. چیزی دوباره ارسال نشد. پیش از تلاش دوباره وضعیت را بررسی کنید.
 Remember this approval for this session|این اجازه را برای همین گفت‌وگو به خاطر بسپار
+Review each action before choosing Allow once or Reject. Remembered approvals have a separately reviewed scope where supported.|پیش از اجازهٔ یک‌باره یا رد کردن، هر اقدام را بررسی کنید. محدودهٔ اجازه‌های به‌خاطرسپرده‌شده در نسخه‌های سازگار جداگانه نمایش داده می‌شود.
+Voice approval alerts|اعلان صوتی مجوز
+Quietly announce that an approval is waiting, using a local device voice when available. No request details are spoken.|در صورت وجود صدای محلی دستگاه، منتظر بودن درخواست مجوز را اعلام می‌کند. جزئیات درخواست خوانده نمی‌شود.
 Requested action|اقدام درخواستی
 ↓ Latest|↓ آخرین پیام
 Scroll to the end of this chat|رفتن به پایان این گفت‌وگو
