@@ -32,7 +32,7 @@ $archive = Join-Path $stage 'release.zip'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $bundle = Join-Path $stage 'repair-source'
 New-Item -ItemType Directory -Path $bundle | Out-Null
-foreach ($name in @('server.js','package.json','app','scripts','extensions','docs','README.md','CHANGELOG.md','LICENSE','NOTICE.md','SECURITY.md','install.cmd','install.ps1','uninstall.ps1')) {
+foreach ($name in @('server.js','package.json','app','scripts','extensions','docs','tests','README.md','CHANGELOG.md','LICENSE','NOTICE.md','SECURITY.md','install.cmd','install.ps1','uninstall.ps1')) {
   $from = Join-Path $source $name
   if (Test-Path -LiteralPath $from) { Copy-Item -LiteralPath $from -Destination (Join-Path $bundle $name) -Recurse }
 }

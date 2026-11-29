@@ -13,6 +13,7 @@ $sourceFiles += @('app/workspace-controls.js','app/workspace-controls.css')
 $sourceFiles += @('app/workspace-layout.js', 'app/workspace-layout.css', 'app/guide.js', 'app/appearance.js', 'app/extensions-schema.js', 'app/creator.js', 'app/creator.css', 'scripts/extensions-manager.cjs', 'tests/extensions.test.js')
 $sourceFiles += @('scripts/local-settings.cjs', 'scripts/opencode-location.cjs', 'scripts/project-desk-feed.cjs', 'scripts/project-desk-usage.cjs')
 $sourceFiles += @('app/approval-review.js','app/approval-review.css','app/memory.js','app/memory.css','scripts/memory-store.cjs','scripts/memory-integration.cjs','tests/approval-review.test.js','tests/memory-store.test.js','tests/memory-integration.test.js')
+$sourceFiles += @('scripts/qualification-tests.zip')
 $image = 'node:22-bookworm-slim'
 $dockerPath = (Get-Command docker.exe -ErrorAction Stop).Source
 $containerId = $null
@@ -24,12 +25,58 @@ function Assert-RegularFile([string] $filePath) {
   if ($filePath.Contains('"') -or $filePath.Contains("`n") -or $filePath.Contains(',')) { throw 'Unsupported source path for an isolated mount.' }
 }
 
+function Restore-PackagedQualificationTests {
+  # Older update scripts copied scripts/ but not tests/. The verified release
+  # carries the exact fixture set inside scripts/ so upgrades from those builds
+  # still have the required files. Never overwrite a developer's Git checkout.
+  if (Test-Path -LiteralPath (Join-Path $repoDirectory '.git')) { return }
+  $bundle = Join-Path $repoDirectory 'scripts\qualification-tests.zip'
+  Assert-RegularFile $bundle
+  if ((Get-Item -LiteralPath $bundle).Length -gt 5MB) { throw 'Unexpected qualification fixture bundle size.' }
+  $testDirectory = Join-Path $repoDirectory 'tests'
+  if (-not (Test-Path -LiteralPath $testDirectory)) { New-Item -ItemType Directory -Path $testDirectory | Out-Null }
+  $testFolder = Get-Item -LiteralPath $testDirectory -Force
+  if (-not $testFolder.PSIsContainer -or ($testFolder.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Qualification tests require an ordinary local folder.' }
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  $zip = [IO.Compression.ZipFile]::OpenRead($bundle)
+  try {
+    $backup = $null
+    foreach ($name in @($sourceFiles | Where-Object { $_ -match '^tests/[A-Za-z0-9_.-]+$' })) {
+      $entry = $zip.GetEntry($name)
+      if (-not $entry -or $entry.Length -gt 2MB) { throw "Missing or oversized bundled fixture: $name" }
+      $target = Join-Path $repoDirectory $name
+      $temp = Join-Path $testDirectory ('.qualification-' + [guid]::NewGuid().ToString('N') + '.tmp')
+      try {
+        [IO.Compression.ZipFileExtensions]::ExtractToFile($entry,$temp,$false)
+        $existing = Get-Item -LiteralPath $target -Force -ErrorAction SilentlyContinue
+        if ($existing) {
+          Assert-RegularFile $target
+          if ((Get-FileHash -LiteralPath $target).Hash -eq (Get-FileHash -LiteralPath $temp).Hash) { continue }
+          if (-not $backup) {
+            $data = Join-Path $repoDirectory 'data'
+            New-Item -ItemType Directory -Force -Path $data | Out-Null
+            if ((Get-Item -LiteralPath $data).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Qualification backup directory cannot be a link.' }
+            $backup = Join-Path $data ('qualification-fixture-backup-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $backup | Out-Null
+          }
+          Copy-Item -LiteralPath $target -Destination (Join-Path $backup ([IO.Path]::GetFileName($target)))
+        }
+        Move-Item -LiteralPath $temp -Destination $target -Force
+      } finally {
+        if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Force }
+      }
+    }
+  } finally { $zip.Dispose() }
+  if ($backup) { Write-Host 'Updated packaged qualification fixtures; previous fixture files retained in local data.' }
+}
+
 try {
   # Never pull an image or start Docker Desktop as a side effect of verification.
   $null = & $dockerPath version --format '{{.Server.Version}}'
   if ($LASTEXITCODE -ne 0) { throw 'Docker is not running or this session cannot access it. Open Docker Desktop, then retry.' }
   $null = & $dockerPath image inspect $image --format '{{.Id}}'
   if ($LASTEXITCODE -ne 0) { throw 'The required official Node image is not installed. No download was attempted. Arrange a trusted image before retrying.' }
+  Restore-PackagedQualificationTests
   $containerName = 'seneschal-private-check-' + [Guid]::NewGuid().ToString('N')
   $initialHashes = @{}
   $arguments = @('create', '--pull=never', '--name', $containerName, '--label', 'seneschal.private-check=true', '--user=65534:65534', '--network=none', '--read-only', '--cap-drop=ALL', '--security-opt=no-new-privileges', '--memory=256m', '--memory-swap=256m', '--cpus=1', '--pids-limit=64', '--ulimit', 'nofile=64:64', '--ulimit', 'fsize=1048576:1048576', '--log-driver=none', '--tmpfs', '/scratch:rw,noexec,nosuid,nodev,size=16m,mode=1777', '--workdir', '/scratch')

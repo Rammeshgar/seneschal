@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.1-beta.28 — 2026-11-29
+
+- Preserve and upgrade the exact Phone Access qualification fixtures when updating from older launchers, including installations whose previous updater omitted the tests directory.
+- Retain all Beta 27 memory and plain-language approval functionality.
+
 ## 0.2.1-beta.27 — 2026-11-29
 
 - Add local, opt-in Personalization & Memory: editable global and project notes, manual/assisted/automatic modes, provider selection, reviewable suggestions, no-memory conversations and explicit selected-chat review.

@@ -34,3 +34,5 @@ In Settings → Manage access, you can enable a brief local voice alert. It is o
 Node 20 remains supported. Memory uses versioned, bounded atomic local storage, with a user/SYSTEM-only Windows folder ACL and no extra package/runtime installation. If the folder, store or engine context cannot be safely accessed, ordinary chat continues without new memory context. Saved preferences and manual instructions remain separate.
 
 Synthetic tests cover scope and provider boundaries, memory-disabled sessions, corrupted state, learning only after the completed matching turn, deletion and restoration, approval review, phone management boundaries and responsive layouts. No live provider account or personal conversation is required for the fixtures.
+
+Beta 28 also carries the exact qualification fixtures inside the app's managed scripts directory so older updaters that omitted the tests directory can recover them during verification. Updated fixture files are backed up locally. Maintainers should stage test changes and run `scripts/build-qualification-bundle.ps1` before creating a release archive.
