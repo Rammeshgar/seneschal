@@ -1142,6 +1142,57 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
 .activity-events small { display:block; margin-top:4px; opacity:.75; }
 .activity-events pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:400px; overflow:auto; font-size:13px; }
 .release-notes { max-height:280px; overflow:auto; }
+/* Release review: one readable column and a separate engine card. */
+.maintenance-modal #maintenanceBody:has(> .update-component) { grid-template-columns:minmax(0,1fr); gap:16px; padding-inline-end:6px; }
+.maintenance-modal #maintenanceBody > .update-component { display:grid; gap:16px; padding:clamp(14px,2.5vw,24px); }
+.maintenance-modal .update-component-heading { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; }
+.maintenance-modal #maintenanceBody .update-component-heading h3, .maintenance-modal #maintenanceBody .update-component button { margin:0; }
+.update-version-strip { display:flex; flex-wrap:wrap; align-items:center; gap:12px 20px; border:1px solid var(--line); border-radius:10px; background:var(--raised); padding:14px; }
+.update-version-strip > div { display:grid; gap:4px; min-width:0; }
+.update-version-strip > div > span, .update-release-meta span { font-size:12px; color:var(--muted); font-weight:600; }
+.update-version-strip strong { font-size:17px; font-variant-numeric:tabular-nums; }
+.update-version-arrow { color:var(--muted); font-size:20px; }
+[dir="rtl"] .update-version-arrow { transform:scaleX(-1); }
+.update-availability { margin-inline-start:auto; color:var(--muted); font-size:13px; font-weight:650; }
+.update-availability.available { border:1px solid color-mix(in srgb,var(--forest) 40%,var(--line)); background:color-mix(in srgb,var(--forest) 10%,var(--raised)); color:var(--forest); border-radius:6px; padding:6px 10px; }
+.update-release-meta { display:flex; flex-wrap:wrap; gap:8px 22px; margin:12px 0; }
+.update-release-meta:empty { display:none; }
+.update-release-meta > div { display:grid; gap:3px; min-width:100px; }
+.update-release-meta strong { font-size:14px; }
+.update-release-meta .update-beta { color:var(--ochre); }
+.update-release-notes { min-width:0; border:1px solid var(--line); border-radius:10px; background:var(--raised); padding:clamp(12px,2.2vw,20px); margin:12px 0; }
+.update-notes-heading { display:flex; align-items:baseline; justify-content:space-between; flex-wrap:wrap; gap:6px 12px; border-bottom:1px solid var(--line); padding-bottom:12px; margin-bottom:14px; }
+.update-notes-heading h4 { font-size:18px; margin:0; color:var(--ink); }
+.update-release-notes a { color:var(--forest); text-underline-offset:3px; overflow-wrap:anywhere; }
+.update-notes-heading a, .update-changelog-link { font-size:13px; font-weight:650; }
+.update-release-copy { font-size:14px; color:var(--ink); line-height:1.65; overflow-wrap:anywhere; text-align:start; }
+.update-release-copy h5 { margin:16px 0 6px; font-size:15px; color:var(--ink); }
+.update-release-copy h5:first-child { margin-top:0; }
+.update-release-copy p { margin:0 0 10px; }
+.update-release-copy ul,.update-release-copy ol { padding-inline-start:24px; margin:8px 0 14px; }
+.update-release-copy li + li { margin-top:6px; }
+.update-release-copy pre { overflow:auto; max-width:100%; white-space:pre-wrap; }
+.update-release-copy .update-plain-notes { white-space:pre-wrap; }
+.update-release-copy .update-notes-empty { color:var(--muted); }
+.update-previous { padding:10px 0; border-block-start:1px solid var(--line); margin-top:14px; }
+.update-previous summary { cursor:pointer; font-weight:650; color:var(--ink); padding:8px 0; }
+.update-previous summary span, .update-previous-entry small { color:var(--muted); font-weight:500; }
+.update-previous-entry { padding:12px 0; border-block-end:1px solid var(--line); }
+.update-previous-entry > h5 { font-size:15px; margin:0 0 8px; }
+.update-changelog-link { display:inline-block; margin-top:8px; }
+.update-install-row { display:flex; align-items:center; justify-content:space-between; gap:14px; border-block-start:1px solid var(--line); padding-top:14px; }
+.maintenance-modal .update-install-row p { color:var(--muted); font-size:13px; margin:0 0 4px; }
+.update-install-row button { flex-shrink:0; }
+.maintenance-modal .component-update-status { color:var(--forest); font-weight:600; margin:8px 0 0; }
+.maintenance-modal .component-update-status:empty { display:none; }
+.maintenance-modal .update-notice { color:var(--muted); margin:10px 0; }
+.update-release-notes a:focus-visible, .update-previous summary:focus-visible { outline:2px solid var(--forest); outline-offset:4px; border-radius:3px; }
+@media (max-width:560px) {
+  .update-version-strip { gap:10px; padding:12px; }
+  .update-availability { width:100%; margin-inline-start:0; }
+  .update-install-row { flex-direction:column; align-items:stretch; }
+  .maintenance-modal #maintenanceBody .update-component-heading button, .update-install-row button { width:100%; }
+}
 /* Update actions clearly distinguish unavailable releases from active installation. */
 .maintenance-modal .primary-button:disabled { opacity: 1; cursor: not-allowed; color: var(--muted); background: var(--raised); border: 1px solid var(--line-strong); }
 .chat-agent-activity { margin:6px 0; padding:6px 4px; border:0; border-radius:6px; background:transparent; max-height:min(180px, 22vh); overflow:auto; font-size:12px; }

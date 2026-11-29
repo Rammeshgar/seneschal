@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.1-beta.25 — 2026-11-29
+
+- Review formatted release notes, release dates, download sizes, release channel, and version information directly in Settings before updating Seneschal.
+- See changes from skipped published versions and open the official release or complete changelog; OpenCode release notes are available separately.
+- Keep the existing checksum verification, backup, and manual installation confirmation.
+
 ## 0.2.1-beta.24
 
 - Restore the current desktop Creator, custom panels, workspace layout and appearance controls, responsive navigation, integrated guides and updated localization to the downloadable application.

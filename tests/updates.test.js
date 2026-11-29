@@ -32,6 +32,28 @@ test('Current releases never expose an install action', async () => {
   assert.equal(result.installable, false);
   await assert.rejects(manager.update(), /No newer installable release/);
 });
+test('Update review includes publication, package size, beta channel and skipped release notes', async () => {
+  const newest = { ...release, tag_name: 'v0.2.1-beta.20', body: '## New features\n- Release review', published_at: '2026-11-29T09:00:00Z', prerelease: true };
+  const earlier = { ...release, body: 'Earlier feature', published_at: '2026-11-28T09:00:00Z' };
+  const { manager } = fixture(async () => ({ ok: true, json: async () => [earlier, newest, { ...earlier, tag_name: 'v0.2.1-beta.16' }, { ...earlier, draft: true, tag_name: 'v0.2.1-beta.19' }] }));
+  const result = await manager.check();
+  assert.equal(result.version, newest.tag_name);
+  assert.equal(result.notes, newest.body);
+  assert.equal(result.publishedAt, newest.published_at);
+  assert.equal(result.downloadBytes, asset.size);
+  assert.equal(result.prerelease, true);
+  assert.deepEqual(result.previousReleases.map(r => [r.version, r.notes]), [[earlier.tag_name, earlier.body]]);
+});
+test('Latest release notes remain readable after updating, without suggesting another install', async () => {
+  const current = { ...release, tag_name: 'v0.2.1-beta.17', body: 'Your current changes' };
+  const { manager } = fixture(async () => ({ ok: true, json: async () => [current] }));
+  const result = await manager.check();
+  assert.equal(result.available, false);
+  assert.equal(result.installable, false);
+  assert.equal(result.notes, current.body);
+  assert.equal(result.downloadBytes, null);
+  assert.deepEqual(result.previousReleases, []);
+});
 test('Checksum failure never changes files or launches updater', async () => {
   const { manager, root } = fixture(async url => String(url).includes('api.github.com') ? { ok: true, json: async () => [release] } : { ok: true, body: (async function* () { yield Buffer.from('wrong'); })() });
   await assert.rejects(manager.update(), /checksum/);

@@ -6,6 +6,12 @@ const { spawn } = require('child_process');
 const { openCodeCommand } = require('./opencode-location.cjs');
 function version(value) { return String(value).replace(/^v/, '').match(/^(\d+)\.(\d+)\.(\d+)(?:-beta\.(\d+))?$/)?.slice(1).map((n, i) => n === undefined ? (i === 3 ? Infinity : 0) : Number(n)); }
 function newer(a, b) { a = version(a); b = version(b); if (!a || !b) return false; for (let i = 0; i < a.length; i++) { if (a[i] !== b[i]) return a[i] > b[i]; } return false; }
+const releaseNotes = release => typeof release?.body === 'string' ? release.body.slice(0, 24000) : '';
+const releaseDetails = release => ({
+  publishedAt: typeof release?.published_at === 'string' && Number.isFinite(Date.parse(release.published_at)) ? release.published_at : null,
+  prerelease: release?.prerelease === true,
+  notes: releaseNotes(release)
+});
 function createMaintenance({ root, distribution, linuxHome, openCodeExecutable, shutdown, fetcher = fetch, wslRunner, activity }) {
   const openCode = openCodeCommand(openCodeExecutable);
   const current = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version;
@@ -34,7 +40,7 @@ function createMaintenance({ root, distribution, linuxHome, openCodeExecutable, 
     const major = installed.split('.')[0];
     const compatible = releases.find(r => r.tag_name.slice(1).split('.')[0] === major);
     if (!compatible) throw new Error('No stable release found for your OpenCode major version. No update was selected.');
-    return { current: installed, version: compatible.tag_name, latest: releases[0]?.tag_name, available: newer(compatible.tag_name, installed), notes: compatible.body || '' };
+    return { current: installed, version: compatible.tag_name, latest: releases[0]?.tag_name, available: newer(compatible.tag_name, installed), ...releaseDetails(compatible) };
   }
   async function engineUpdate() {
     if (engineUpdating) throw new Error('An OpenCode update is already running.');
@@ -53,10 +59,12 @@ function createMaintenance({ root, distribution, linuxHome, openCodeExecutable, 
     const response = await fetcher('https://api.github.com/repos/Rammeshgar/seneschal/releases?per_page=30', { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'Seneschal-updater' }, signal: AbortSignal.timeout(15000) });
     if (!response.ok) throw new Error(`GitHub update check failed (${response.status}). Try again later.`);
     const releases = await response.json();
-    const latest = releases.filter(r => !r.draft && version(r.tag_name)).sort((a, b) => newer(a.tag_name, b.tag_name) ? -1 : 1)[0] || null;
+    const published = releases.filter(r => !r.draft && version(r.tag_name)).sort((a, b) => newer(a.tag_name, b.tag_name) ? -1 : 1);
+    const latest = published[0] || null;
     selected = latest && newer(latest.tag_name, current) ? latest : null;
     const asset = selected?.assets?.find(a => /^seneschal.*\.zip$/i.test(a.name) && /^sha256:[a-f0-9]{64}$/i.test(a.digest || ''));
-    return { current, available: !!selected, version: latest?.tag_name || current, notes: selected?.body || '', installable: !!asset && !fs.existsSync(path.join(root, '.git')), message: selected && !asset ? 'This release needs a ZIP asset with a GitHub SHA-256 digest before automatic installation is available.' : latest && newer(current, latest.tag_name) ? 'Your local build is newer than the published release. No downgrade was selected.' : fs.existsSync(path.join(root, '.git')) ? 'Source checkout: use Git to update; automatic installation is reserved for installed copies.' : '' };
+    const previous = selected ? published.slice(1).filter(r => newer(r.tag_name, current)) : [];
+    return { current, available: !!selected, version: latest?.tag_name || current, ...releaseDetails(latest), downloadBytes: Number.isSafeInteger(asset?.size) && asset.size > 0 ? asset.size : null, previousReleases: previous.slice(0, 8).map(r => ({ version: r.tag_name, ...releaseDetails(r) })), moreReleases: previous.length > 8, installable: !!asset && !fs.existsSync(path.join(root, '.git')), message: selected && !asset ? 'This release needs a ZIP asset with a GitHub SHA-256 digest before automatic installation is available.' : latest && newer(current, latest.tag_name) ? 'Your local build is newer than the published release. No downgrade was selected.' : fs.existsSync(path.join(root, '.git')) ? 'Source checkout: use Git to update; automatic installation is reserved for installed copies.' : '' };
   }
   async function update() {
     if (updating) throw new Error('An update is already in progress.');

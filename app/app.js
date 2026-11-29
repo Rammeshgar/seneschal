@@ -6719,6 +6719,22 @@ OpenCode engine|موتور OpenCode
 Checked separately from Seneschal. Updates stay on the installed major version; existing sessions and configuration are preserved.|جدا از Seneschal بررسی می‌شود. به‌روزرسانی در نسخهٔ اصلی نصب‌شده می‌ماند؛ گفت‌وگوها و تنظیمات فعلی حفظ می‌شوند.
 Check latest OpenCode release|بررسی آخرین نسخهٔ OpenCode
 Checking installed version and official releases…|بررسی نسخهٔ نصب‌شده و انتشارهای رسمی…
+Installed version|نسخهٔ نصب‌شده
+Latest release|آخرین نسخه
+Compatible release|نسخهٔ سازگار
+Published|تاریخ انتشار
+Download size|حجم دریافت
+Release channel|کانال انتشار
+What’s new|تازه‌های این نسخه
+Latest release notes|یادداشت‌های آخرین انتشار
+Release notes|یادداشت‌های انتشار
+Official release ↗|انتشار رسمی ↗
+Full changelog ↗|فهرست کامل تغییرات ↗
+Also included from earlier updates|تغییرات نسخه‌های قبلی که همراه این نسخه نصب می‌شوند
+No release notes were provided. See the official release for more information.|یادداشت انتشار ارائه نشده است. برای اطلاعات بیشتر به انتشار رسمی مراجعه کنید.
+Your conversations and preferences stay intact. A backup is kept before installation.|گفت‌وگوها و ترجیحات شما حفظ می‌شوند. پیش از نصب، یک نسخهٔ پشتیبان نگه داشته می‌شود.
+Existing sessions and configuration are preserved.|گفت‌وگوها و تنظیمات فعلی حفظ می‌شوند.
+Finish active tasks first.|ابتدا کارهای در حال اجرا را به پایان برسانید.
 Update available.|به‌روزرسانی موجود است.
 No newer compatible release found.|نسخهٔ سازگار جدیدتری پیدا نشد.
 A newer major version exists but is not selected automatically.|نسخهٔ اصلی جدیدتری وجود دارد، ولی خودکار انتخاب نمی‌شود.
