@@ -1,16 +1,30 @@
 [CmdletBinding()]
 param(
-  [string]$WslDistribution = 'Ubuntu',
-  [string]$InstallDirectory = (Join-Path $env:LOCALAPPDATA 'Seneschal')
+  [string]$WslDistribution,
+  [string]$InstallDirectory = (Join-Path $env:LOCALAPPDATA 'Seneschal'),
+  [string]$NodePath,
+  [string]$OpenCodePath,
+  [switch]$Interactive,
+  [switch]$CheckOnly
 )
 
 $ErrorActionPreference = 'Stop'
 $source = $PSScriptRoot
 
 if ($env:OS -ne 'Windows_NT') { throw 'Seneschal currently supports Windows only.' }
-if (-not (Get-Command node.exe -ErrorAction SilentlyContinue)) { throw 'Node.js 20 or newer is required: https://nodejs.org/' }
-$nodeMajor = [int]((& node.exe --version).TrimStart('v').Split('.')[0])
-if ($nodeMajor -lt 20) { throw 'Node.js 20 or newer is required: https://nodejs.org/' }
+. (Join-Path $source 'scripts\setup-prerequisites.ps1')
+$saved = Read-SeneschalSettings $InstallDirectory
+$manualPrerequisites = $Interactive -or $PSBoundParameters.ContainsKey('WslDistribution') -or $PSBoundParameters.ContainsKey('NodePath') -or $PSBoundParameters.ContainsKey('OpenCodePath') -or $saved.openCodeExecutable
+if (-not $NodePath) { $NodePath = $saved.nodeExecutable }
+if (-not $WslDistribution) { $WslDistribution = $saved.wslDistribution }
+if ($Interactive) {
+  Write-Host 'Seneschal setup - use your existing tools' -ForegroundColor Cyan
+  try { $NodePath = Resolve-SeneschalNode $NodePath } catch { Write-Host $_.Exception.Message -ForegroundColor Yellow }
+  do {
+    $NodePath = Read-SeneschalLocation '1. Windows Node.js' $NodePath 'Enter the node.exe path or its folder. For a new installation: https://nodejs.org/' $env:ProgramFiles 'Node.js (node.exe)|node.exe'
+    try { $NodePath = Resolve-SeneschalNode $NodePath; break } catch { Write-Host $_.Exception.Message -ForegroundColor Yellow }
+  } while ($true)
+} else { $NodePath = Resolve-SeneschalNode $NodePath }
 if (-not (Get-Command wsl.exe -ErrorAction SilentlyContinue)) { throw 'WSL is required. Install it from Windows Features or run: wsl --install' }
 
 function Invoke-WslText {
@@ -34,15 +48,61 @@ function Invoke-WslText {
 }
 
 $distributionText = Invoke-WslText -WslArguments @('--list', '--quiet') -Operation 'list WSL distributions'
-$distributions = @($distributionText -split '\r?\n' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+$distributions = @($distributionText -split '\r?\n' | ForEach-Object { $_.Trim() } | Where-Object { $_ -and $_ -notin @('docker-desktop','docker-desktop-data') })
+if (-not $WslDistribution) {
+  if ('Ubuntu' -in $distributions) { $WslDistribution = 'Ubuntu' }
+  elseif ($distributions.Count -eq 1) { $WslDistribution = $distributions[0] }
+}
+if ($Interactive) {
+  Write-Host '2. Linux / WSL distribution' -ForegroundColor Cyan
+  for ($i=0; $i -lt $distributions.Count; $i++) { Write-Host "  $($i+1). $($distributions[$i])" }
+  if (-not $distributions.Count) { throw 'Install and open a Linux distribution first (wsl --install -d Ubuntu).' }
+  do {
+    $choice = Read-Host "Distribution name or number [$WslDistribution]"
+    if ($choice -eq 'q') { throw 'Setup canceled before installing Seneschal.' }
+    $index = 0
+    if ([int]::TryParse($choice, [ref]$index) -and $index -ge 1 -and $index -le $distributions.Count) { $WslDistribution = $distributions[$index-1] }
+    elseif ($choice) { $WslDistribution = $choice.Trim() }
+    if ($WslDistribution -notin $distributions) { Write-Host 'Choose one of the installed distributions.' -ForegroundColor Yellow }
+  } until ($WslDistribution -in $distributions)
+}
 if ($WslDistribution -notin $distributions) {
   throw "WSL distribution '$WslDistribution' was not found. Available: $($distributions -join ', ')"
 }
 
 $linuxHome = Invoke-WslText -WslArguments @('-d', $WslDistribution, '--', 'sh', '-lc', 'printf %s "$HOME"') -Operation "read the home folder from $WslDistribution"
 if (-not $linuxHome.StartsWith('/')) { throw "Could not determine the home folder in $WslDistribution." }
-$openCodePath = Invoke-WslText -WslArguments @('-d', $WslDistribution, '--', 'bash', '-ic', 'command -v opencode || true') -Operation "find OpenCode in $WslDistribution" -AllowEmpty
-if (-not $openCodePath) { throw 'OpenCode is not installed in this WSL distribution. Install it first: https://opencode.ai/docs/' }
+if (-not $OpenCodePath -and $saved.wslDistribution -eq $WslDistribution) { $OpenCodePath = $saved.openCodeExecutable }
+if (-not $OpenCodePath) {
+  $OpenCodePath = Invoke-WslText -WslArguments @('-d', $WslDistribution, '--', 'bash', '-ic', 'command -v opencode || true') -Operation "find OpenCode in $WslDistribution" -AllowEmpty
+  $OpenCodePath = ($OpenCodePath -split '\r?\n' | Where-Object { $_.StartsWith('/') -and $_.EndsWith('/opencode') } | Select-Object -Last 1)
+  if (-not $OpenCodePath) {
+    foreach ($candidate in @("$linuxHome/.opencode/bin/opencode", "$linuxHome/.local/bin/opencode", '/usr/local/bin/opencode', '/usr/bin/opencode')) {
+      & wsl.exe -d $WslDistribution -- test -x $candidate
+      if ($LASTEXITCODE -eq 0) { $OpenCodePath = $candidate; break }
+    }
+  }
+}
+do {
+  if ($Interactive) {
+    $OpenCodePath = Read-SeneschalLocation '3. Linux OpenCode' $OpenCodePath "Enter the OpenCode executable or folder inside $WslDistribution. Use a Linux path or its WSL Explorer path. Installation: https://opencode.ai/docs/" "\\wsl.localhost\$WslDistribution" 'OpenCode (opencode)|opencode'
+  }
+  try {
+    if (-not $OpenCodePath) { throw 'OpenCode was not detected. Install it in the selected Linux distribution or enter its path.' }
+    $OpenCodePath = Convert-SeneschalOpenCodePath $OpenCodePath $WslDistribution
+    & wsl.exe -d $WslDistribution -- test -d $OpenCodePath
+    if ($LASTEXITCODE -eq 0) { $OpenCodePath += '/opencode' }
+    if (-not $OpenCodePath.EndsWith('/opencode')) { throw 'Select the OpenCode executable or the folder containing it.' }
+    $engineVersion = Invoke-WslText -WslArguments @('-d', $WslDistribution, '--', $OpenCodePath, '--version') -Operation 'test the selected OpenCode executable'
+    if ($engineVersion -notmatch '\b\d+\.\d+\.\d+\b') { throw 'OpenCode did not return a recognizable version.' }
+    break
+  } catch {
+    if (-not $Interactive) { throw }
+    Write-Host $_.Exception.Message -ForegroundColor Yellow
+  }
+} while ($true)
+Write-Host "Detected and checked Node.js, $WslDistribution and OpenCode $engineVersion." -ForegroundColor Green
+if ($CheckOnly) { return }
 
 New-Item -ItemType Directory -Force -Path $InstallDirectory | Out-Null
 foreach ($folder in @('app', 'config', 'docs', 'extensions', 'scripts', 'tests')) {
@@ -107,6 +167,8 @@ if (Test-Path -LiteralPath $settingsPath) {
   }
 }
 $settings['wslDistribution'] = $WslDistribution
+$settings['nodeExecutable'] = $NodePath
+$settings['openCodeExecutable'] = $OpenCodePath
 $settings['wslLinuxHome'] = $linuxHome
 $settings['launchDirectory'] = "$linuxHome/projects"
 [IO.File]::WriteAllText($settingsPath, ($settings | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
@@ -161,7 +223,7 @@ if ((Test-Path -LiteralPath $legacyBrowserRuntime) -and -not (Test-Path -Literal
 if ((Test-Path -LiteralPath $legacyBlenderLauncher) -and -not (Test-Path -LiteralPath $blenderLauncher)) { $migrationVerified = $false }
 if ((Test-Path -LiteralPath $openCodeJson) -and ((Get-Content -Raw -LiteralPath $openCodeJson).Contains($legacyInstall.Replace('\', '/')))) { $migrationVerified = $false }
 
-if ($migrationVerified) {
+if ($migrationVerified -and -not $manualPrerequisites -and -not $NodePath.StartsWith($legacyInstall + '\', [StringComparison]::OrdinalIgnoreCase)) {
   foreach ($obsoleteDesktopItem in @(
     'Digital Servant.lnk',
     'Open AI Workspace.lnk',
@@ -205,5 +267,5 @@ Write-Host "Location: $InstallDirectory"
 Write-Host "Desktop shortcut: $shortcutPath"
 Write-Host 'Your local instructions and compatible OpenCode configuration were preserved.'
 Write-Host 'Legacy Digital Servant agent text was backed up and migrated to Seneschal when detected.'
-if ($migrationVerified) { Write-Host 'Legacy Browser/Blender paths were migrated and obsolete Desktop material was removed.' }
+if ($migrationVerified) { Write-Host 'Legacy Browser/Blender paths were migrated where applicable.' }
 Write-Host 'Open the app from the Seneschal desktop shortcut.'

@@ -239,6 +239,18 @@ function createActivity({ root, distribution, linuxHome, fetcher = fetch, spawnP
     if (!result.totals) throw problem('Usage totals are unavailable. Refresh history or check Service.');
     return result;
   }
+  // The desktop companion needs aggregate counts and trends only. Reuse the
+  // existing local Activity service and do not read conversations or rankings.
+  async function deskUsage(window) {
+    if(!['today','7d','30d','all'].includes(window)||!child||!identity)throw problem('Local Activity is not ready.',409);
+    const common={source:'opencode',window};
+    const [totals,daily]=await Promise.allSettled([
+      call('/api/v1/overview/aggregates',common,'GET',20000),
+      call('/api/v1/overview/daily-tokens',window==='all'?common:{source:'opencode',days:window==='today'?1:window==='7d'?7:30},'GET',20000)
+    ]);
+    if(totals.status!=='fulfilled')throw problem('Usage totals are unavailable.');
+    return {timeZone,totals:totals.value,daily:daily.status==='fulfilled'?daily.value:null};
+  }
   async function handle(request, pathname, query) {
     const prefix = '/workspace/activity';
     const action = pathname.slice(prefix.length) || '/status';
@@ -290,7 +302,7 @@ function createActivity({ root, distribution, linuxHome, fetcher = fetch, spawnP
     if (child && identity) { try { await stopOwned(); } catch {} }
     else if (child) { child.kill(); }
   }
-  return { handle, start, status, sync, dispose, normalizeSession,
+  return { handle, start, status, sync, dispose, normalizeSession,deskUsage,
     refreshIfDue: () => !disposed && !startPromise && !controlPromise && child && identity && now() - lastSyncAttempt > 30000 ? sync() : Promise.resolve(null) };
 }
 module.exports = { createActivity, createActivityStartup, localPreferenceBoundary, normalizeSession, linuxPath, shellQuote };

@@ -19,6 +19,10 @@ qualifiedFiles.push('scripts/activity-server.js', 'tests/activity-startup.test.j
 qualifiedFiles.push('scripts/backup-files.cjs', 'scripts/backup-worker.cjs', 'scripts/backup-manager.cjs', 'scripts/backup-opencode.ps1', 'tests/backups.test.js');
 qualifiedFiles.push('app/wallpapers.js', 'app/wallpapers.css', 'app/wallpapers/legacy-worlds.js', 'app/wallpapers/citylight-world.js', 'app/wallpapers/afterlight-worlds.js', 'app/wallpapers/afterlight-engine.js', 'tests/wallpapers-host.test.js');
 qualifiedFiles.push('tests/wallpapers-host-fixture.cjs', 'tests/original-motion-controls.test.js');
+qualifiedFiles.push('app/pairing.js');
+qualifiedFiles.push('app/workspace-controls.js','app/workspace-controls.css');
+qualifiedFiles.push('app/workspace-layout.js', 'app/workspace-layout.css', 'app/guide.js', 'app/appearance.js', 'app/extensions-schema.js', 'app/creator.js', 'app/creator.css', 'scripts/extensions-manager.cjs', 'tests/extensions.test.js');
+qualifiedFiles.push('scripts/local-settings.cjs', 'scripts/opencode-location.cjs', 'scripts/project-desk-feed.cjs', 'scripts/project-desk-usage.cjs');
 const readJson = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 
 function requireQualification() {

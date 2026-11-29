@@ -3,9 +3,11 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
+const { openCodeCommand } = require('./opencode-location.cjs');
 function version(value) { return String(value).replace(/^v/, '').match(/^(\d+)\.(\d+)\.(\d+)(?:-beta\.(\d+))?$/)?.slice(1).map((n, i) => n === undefined ? (i === 3 ? Infinity : 0) : Number(n)); }
 function newer(a, b) { a = version(a); b = version(b); if (!a || !b) return false; for (let i = 0; i < a.length; i++) { if (a[i] !== b[i]) return a[i] > b[i]; } return false; }
-function createMaintenance({ root, distribution, linuxHome, shutdown, fetcher = fetch, wslRunner, activity }) {
+function createMaintenance({ root, distribution, linuxHome, openCodeExecutable, shutdown, fetcher = fetch, wslRunner, activity }) {
+  const openCode = openCodeCommand(openCodeExecutable);
   const current = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version;
   let selected = null, updating = false;
   let engineUpdating = false;
@@ -24,7 +26,7 @@ function createMaintenance({ root, distribution, linuxHome, shutdown, fetcher = 
     });
   }
   async function engineCheck() {
-    const installed = (await runWsl('opencode --version')).match(/\b\d+\.\d+\.\d+\b/)?.[0];
+    const installed = (await runWsl(`${openCode} --version`)).match(/\b\d+\.\d+\.\d+\b/)?.[0];
     if (!installed) throw new Error('Could not determine installed OpenCode version.');
     const response = await fetcher('https://api.github.com/repos/anomalyco/opencode/releases?per_page=100', { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'Seneschal-updater' }, signal: AbortSignal.timeout(15000) });
     if (!response.ok) throw new Error(`OpenCode release check failed (${response.status}).`);
@@ -41,8 +43,8 @@ function createMaintenance({ root, distribution, linuxHome, shutdown, fetcher = 
       const info = await engineCheck();
       if (!info.available) return { message: 'No newer stable OpenCode release is available on your current major version.' };
       // The target comes only from validated official release metadata, never client input.
-      await runWsl(`set -e\nopencode upgrade ${info.version}`);
-      const installed = await runWsl('opencode --version');
+      await runWsl(`set -e\n${openCode} upgrade ${info.version}`);
+      const installed = await runWsl(`${openCode} --version`);
       if (!installed.includes(info.version.slice(1))) throw new Error('Upgrade returned but the installed version did not change. Check your OpenCode installation method.');
       return { message: `OpenCode ${info.version} installed. Restart Seneschal’s engine to activate it; Windows does not need restarting. Existing running processes may still report the previous version.`, current: info.version };
     } finally { engineUpdating = false; }

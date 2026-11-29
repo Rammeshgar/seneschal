@@ -15,6 +15,7 @@
   };
   function sceneHotspots(id) { return regions[id].map(([action,label,x,y,w,h])=>({action,label,x:(x-w/2)*2,y:(y-h/2)*2,w:w*2,h:h*2})); }
   const themes = {
+    daylight: { daylight: true, sky:'#678e9b', horizon:'#d9b78a', mist:'#b2c3bc', far:'#7c9997', mid:'#526f70', ink:'#263d44', face:'#6e8580', edge:'#9aafa1', metal:'#bec5ae', lit:'#e2dfbe', warm:'#b99a6d', hot:'#ffe0a2', neon:'#6baba1', red:'#bc8271', blue:'#8cbdc5', ground:'#61716d' },
     nocturne: { sky: '#080f21', horizon: '#2a3f58', mist: '#5b7188', far: '#25364d', mid: '#1b2a3b', ink: '#09131e', face: '#263544', edge: '#526478', metal: '#7f929c', lit: '#bdd4d6', warm: '#e4ad68', hot: '#ffdb99', neon: '#76c8bf', red: '#d67f89', blue: '#719fc3', ground: '#24303b' },
     ember: { sky: '#191222', horizon: '#71404c', mist: '#936479', far: '#4c3548', mid: '#382b3e', ink: '#171523', face: '#493944', edge: '#836372', metal: '#b29a9a', lit: '#dfd3bb', warm: '#edab64', hot: '#ffe4a8', neon: '#d6b989', red: '#ed8893', blue: '#a090c2', ground: '#392c38' },
     sakura: { sky: '#191a32', horizon: '#594c70', mist: '#9986aa', far: '#403c59', mid: '#302d49', ink: '#151a2b', face: '#47405a', edge: '#7c708c', metal: '#b2a9b9', lit: '#e0d3dc', warm: '#edba99', hot: '#ffe1bc', neon: '#b8d7cb', red: '#d98fae', blue: '#9aaccf', ground: '#342e48' }
@@ -23,13 +24,13 @@
   function clamp(value, lo, hi) { return Math.max(lo, Math.min(hi, value)); }
   function settings(p) {
     p = p || {};
-    return { palette: themes[p.palette] ? p.palette : 'nocturne', weather: ['clear', 'rain', 'snow', 'mist'].includes(p.weather) ? p.weather : 'clear', intensity: clamp(number(p.intensity, 65), 0, 100), worldActivity: clamp(number(p.worldActivity, 55), 0, 100), worldGlow: clamp(number(p.worldGlow, 55), 0, 100), worldFeature: p.worldFeature !== false };
+    return { palette: themes[p.palette] ? p.palette : 'nocturne', weather: ['clear', 'rain', 'snow', 'mist'].includes(p.weather) ? p.weather : 'clear', intensity: clamp(number(p.intensity, 65), 0, 100), worldActivity: clamp(number(p.worldActivity, 55), 0, 100), worldGlow: clamp(number(p.worldGlow, 55), 0, 100), worldFeature: p.worldFeature !== false, celestial: p.celestial !== false };
   }
   function random(seed) { return function () { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; }; }
   function lighting(c,p) {
     // Emissive materials, not the ambient palette, respond to the glow slider.
     // The middle setting preserves the authored art; zero is dim, not missing.
-    const on=p.lightsEnabled!==false,g=clamp(p.worldGlow,0,100)/100,strength=on?.25+g*1.15:.05;
+    const on=p.lightsEnabled!==false,g=clamp(p.worldGlow,0,100)/100,strength=on?(c.daylight?.18+g*.28:.25+g*1.15):.05;
     function mix(color){const a=parseInt(c.ink.slice(1),16),b=parseInt(color.slice(1),16);return '#'+[16,8,0].map(shift=>Math.round(clamp(((a>>shift)&255)+(((b>>shift)&255)-((a>>shift)&255))*strength,0,255)).toString(16).padStart(2,'0')).join('');}
     return {warm:mix(c.warm),hot:mix(c.hot),neon:mix(c.neon),blue:mix(c.blue),red:mix(c.red),level:on?.15+g*.85:0};
   }
@@ -56,7 +57,7 @@
     q.pixel(0, 0, c.sky, W, H);
     const bands = [c.sky, c.sky, c.sky, c.far, c.horizon];
     for (let y = 0; y < 165; y++) { ctx.globalAlpha = .08 + Math.pow(y / 165, 3) * .43; q.pixel(0, y, bands[Math.min(4, Math.floor(y / 35))], W); } ctx.globalAlpha = 1;
-    for (let i = 0; i < count; i++) { const x = Math.floor(rng() * W), y = Math.floor(rng() * 159), b = rng(); q.pixel(x, y, b > .92 ? c.lit : c.edge); if (b > .985) { q.pixel(x - 1, y, c.mist, 3); q.pixel(x, y - 1, c.mist, 1, 3); } }
+    for (let i = 0; i < (c.daylight ? 0 : count); i++) { const x = Math.floor(rng() * W), y = Math.floor(rng() * 159), b = rng(); q.pixel(x, y, b > .92 ? c.lit : c.edge); if (b > .985) { q.pixel(x - 1, y, c.mist, 3); q.pixel(x, y - 1, c.mist, 1, 3); } }
   }
   function block(q, x, y, w, h, c, rng, far, l) {
     q.pixel(x, y, far ? c.far : c.mid, w, h); q.pixel(x, y, far ? c.mist : c.edge, w, 1);
@@ -66,6 +67,7 @@
   }
   function city(ctx, c, p) {
     const q = paint(ctx), rng = random(1703),l=lighting(c,p); sky(ctx, c, 1703, 67);
+    if (p.celestial) { if(c.daylight){q.glow(284,32,27,27,'#ffe0a2',.16);q.ellipse(284,32,14,14,'#ffe0a2');}else{q.ellipse(92,43,14,14,'#bdd4d6');q.ellipse(98,39,12,12,c.sky);} }
     q.glow(251, 128, 165, 44, c.neon, .15*l.level);
     for (let x = 8; x < 480;) { const w = 8 + Math.floor(rng() * 20), y = 72 + Math.floor(rng() * 56); block(q, x, y, w, 155 - y, c, rng, true,l); x += w + 2; }
     for (let x = 6; x < 480;) { const w = 15 + Math.floor(rng() * 23), y = 87 + Math.floor(rng() * 38); block(q, x, y, w, 163 - y, c, rng, false,l); x += w + 5; }
@@ -242,7 +244,7 @@
     let disposed=false,cacheKey='',bakes=0,frames=0,opts=settings(),active=null,featureTime=0,lastT=0,lightsEnabled=true;
     const q=paint(context);
     const spots=sceneHotspots(id),entry=catalog.find(v=>v.id===id);
-    function bake(p){if(disposed)return;opts=settings(p);const key=opts.palette+'|'+Math.round(opts.worldGlow)+'|'+lightsEnabled;if(key===cacheKey)return;cacheContext.imageSmoothingEnabled=false;cacheContext.globalAlpha=1;cacheContext.clearRect(0,0,W,H);const c=themes[opts.palette];({ 'pixel-city':city,'lunar-relay':lunar,'orbital-foundry':foundry })[id](cacheContext,c,{...opts,lightsEnabled});cacheKey=key;bakes++;}
+    function bake(p){if(disposed)return;opts=settings(p);const key=opts.palette+'|'+Math.round(opts.worldGlow)+'|'+lightsEnabled+'|'+opts.celestial;if(key===cacheKey)return;cacheContext.imageSmoothingEnabled=false;cacheContext.globalAlpha=1;cacheContext.clearRect(0,0,W,H);const c=themes[opts.palette];({ 'pixel-city':city,'lunar-relay':lunar,'orbital-foundry':foundry })[id](cacheContext,c,{...opts,lightsEnabled});cacheKey=key;bakes++;}
     function draw(timeSeconds,p){
       if(disposed)return;bake(p);const t=Math.max(0,number(timeSeconds,0)),dt=clamp(t-lastT,0,.1);lastT=t;const c=themes[opts.palette],activity=opts.worldActivity/100,l=lighting(c,{...opts,lightsEnabled});
       // Integrated activity time makes zero activity genuinely still, even when

@@ -3,7 +3,7 @@
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
-const { COOKIE, SESSION_MS, equal, validateConfig, requestBoundary, allowedRoute, readCookie, createSessions } = require('./private-access-policy.cjs');
+const { COOKIE, equal, validateConfig, requestBoundary, allowedRoute, readCookie, createSessions } = require('./private-access-policy.cjs');
 const escape = value => String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const MAX_BODY = 8 * 1024 * 1024;
 const MAX_TRANSFORM = 2 * 1024 * 1024;
@@ -38,8 +38,8 @@ async function body(req, limit) {
   return Buffer.concat(chunks).toString('utf8');
 }
 
-function pairPage(error = '') {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Pair your phone · Seneschal</title><link rel="stylesheet" href="/remote/style.css"></head><body class="remote-pair-page"><main class="remote-pair-card"><p class="remote-kicker">SENESCHAL · PRIVATE ACCESS</p><h1>Connect to your PC</h1><p>Your conversations and tools stay on the PC. Enter the one-time code shown there to connect this browser.</p><form method="post" action="/remote/pair"><label for="device">Browser name</label><input id="device" name="label" maxlength="48" value="My phone" required autocomplete="off"><label for="code">Pairing code</label><input id="code" name="code" required maxlength="24" spellcheck="false" autocomplete="off" autocapitalize="characters" aria-describedby="code-help${error ? ' pair-error' : ''}" ${error ? 'aria-invalid="true" autofocus' : ''}><p id="code-help">Codes expire after 10 minutes and can be used once.</p>${error ? `<p id="pair-error" role="alert">${escape(error)}</p>` : ''}<button type="submit">Pair this browser</button></form><p>Private connection only. Your PC must be awake and running Seneschal. Paired browsers expire after 12 hours.</p></main></body></html>`;
+function pairPage(error = '', remember = true) {
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Pair your phone · Seneschal</title><link rel="stylesheet" href="/remote/style.css"></head><body class="remote-pair-page"><main class="remote-pair-card"><p class="remote-kicker">SENESCHAL · PRIVATE ACCESS</p><h1>Connect to your PC</h1><p>Your conversations and tools stay on the PC. Enter the one-time code shown there to connect this browser.</p><p id="pairingStatus" role="status" hidden></p><p><a href="/">Already paired? Return to Seneschal</a></p><form method="post" action="/remote/pair"><label for="device">Browser name</label><input id="device" name="label" maxlength="48" value="My phone" required autocomplete="off"><label for="code">Pairing code</label><input id="code" name="code" required maxlength="24" spellcheck="false" autocomplete="off" autocapitalize="characters" aria-describedby="code-help${error ? ' pair-error' : ''}" ${error ? 'aria-invalid="true" autofocus' : ''}><p id="code-help">Codes expire after 10 minutes and can be used once.</p><label class="remote-remember"><input type="checkbox" name="remember" value="yes"${remember ? ' checked' : ''} aria-describedby="remember-help">Remember this browser for 30 days</label><p id="remember-help">For your personal device only. Uncheck on a shared device to expire after 12 hours. You can revoke this browser from the PC at any time.</p>${error ? `<p id="pair-error" role="alert">${escape(error)}</p>` : ''}<button type="submit">Pair this browser</button><p id="pairingFormStatus" role="status" hidden></p></form><p>Private connection only. Your PC must be awake and running Seneschal. Use the same browser in a normal tab; private tabs and clearing cookies lose pairing.</p></main><script src="/remote/pair-client.js" defer></script></body></html>`;
 }
 
 const select = (object, keys) => Object.fromEntries(keys.filter(key => object?.[key] !== undefined).map(key => [key, object[key]]));
@@ -88,21 +88,38 @@ function createGateway({ config: input, upstreamToken, adminKey, state, save, as
       }
       const route = requestBoundary(req, config);
       if (route.pathname === '/remote/style.css' && req.method === 'GET') return send(res, 200, fs.readFileSync(path.join(assetDirectory, 'private-access.css')), 'text/css; charset=utf-8');
+      if (route.pathname === '/remote/pair-client.js' && req.method === 'GET') return send(res, 200, fs.readFileSync(path.join(assetDirectory, 'pairing.js')), 'text/javascript; charset=utf-8');
       if (route.pathname === '/remote/pair') {
-        if (req.method === 'GET') return send(res, 200, pairPage(), 'text/html; charset=utf-8');
+        if (req.method === 'GET') {
+          if (sessions.authenticate(readCookie(req.headers.cookie))) return send(res, 303, '', 'text/plain', { location: '/' });
+          return send(res, 200, pairPage(), 'text/html; charset=utf-8');
+        }
         if (req.method !== 'POST' || req.headers['content-type']?.split(';')[0] !== 'application/x-www-form-urlencoded') return send(res, 415, { error: 'Use the pairing form.' });
+        const background = req.headers.accept === 'application/json';
+        const pairedResponse = (headers = {}) => background
+          ? send(res, 204, '', 'text/plain', headers)
+          : send(res, 303, '', 'text/plain', { ...headers, location: '/' });
+        let remember = false;
         try {
           const fields = new URLSearchParams(await body(req, 2048));
-          if (fields.getAll('code').length !== 1 || fields.getAll('label').length > 1) throw Error('Invalid pairing form.');
-          const paired = sessions.pair(fields.get('code'), fields.get('label'));
-          return send(res, 303, '', 'text/plain', { location: '/', 'set-cookie': `${COOKIE}=${paired.token}; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_MS / 1000}` });
-        } catch (error) { return send(res, 400, pairPage(error.message), 'text/html; charset=utf-8'); }
+          if (sessions.authenticate(readCookie(req.headers.cookie))) return pairedResponse();
+          if (fields.getAll('code').length !== 1 || fields.getAll('label').length > 1 || fields.getAll('remember').length > 1 || (fields.has('remember') && fields.get('remember') !== 'yes')) throw Error('Invalid pairing form.');
+          remember = fields.get('remember') === 'yes';
+          const paired = sessions.pair(fields.get('code'), fields.get('label'), remember);
+          const age = Math.floor((paired.session.expiresAt - paired.session.createdAt) / 1000);
+          return pairedResponse({ 'set-cookie': `${COOKIE}=${paired.token}; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=${age}` });
+        } catch (error) {
+          if (background) return send(res, 400, { error: error.message });
+          return send(res, 400, pairPage(error.message, remember), 'text/html; charset=utf-8');
+        }
       }
       const token = readCookie(req.headers.cookie);
       const session = sessions.authenticate(token);
       if (!session) {
-        if (req.method === 'GET' && ['/', '/index.html'].includes(route.pathname)) return send(res, 303, '', 'text/plain', { location: '/remote/pair', 'set-cookie': clearCookie });
-        return send(res, 401, { error: 'Phone session expired or revoked. Pair again on the PC.' }, undefined, { 'set-cookie': clearCookie });
+        // An incoming navigation can omit a valid SameSite cookie. A denial must
+        // not erase it or overwrite a newer pairing made in another tab.
+        if (req.method === 'GET' && ['/', '/index.html'].includes(route.pathname)) return send(res, 303, '', 'text/plain', { location: '/remote/pair' });
+        return send(res, 401, { error: 'No valid browser pairing was sent. Open the pairing page to check this browser.' });
       }
       if (route.pathname === '/remote/logout' && req.method === 'POST') {
         sessions.revoke(session.id); return send(res, 303, '', 'text/plain', { location: '/remote/pair', 'set-cookie': clearCookie });
@@ -134,7 +151,7 @@ function createGateway({ config: input, upstreamToken, adminKey, state, save, as
                 // Host-only controls are not a remote asset or an extra allowed route.
                 text = text.replace('<link rel="stylesheet" href="/workspace/phone-access.css" />', '').replace('<script src="/workspace/phone-access.js" defer></script>', '');
                 if (!/<\/head>/i.test(text) || !/<body[^>]*>/i.test(text) || !/<\/body>/i.test(text)) throw Error('Unexpected workspace document.');
-                text = text.replace(/<\/head>/i, '<link rel="stylesheet" href="/remote/style.css"></head>').replace(/<body([^>]*)>/i, `<body$1><header class="remote-host-bar"><span>Private connection · Runs on <strong>${escape(config.hostname.split('.')[0])}</strong></span><form method="post" action="/remote/logout"><button type="submit">Disconnect</button></form></header>`).replace(/<\/body>/i, '<script src="/remote/client.js" defer></script></body>');
+                text = text.replace(/<\/head>/i, '<link rel="stylesheet" href="/remote/style.css"></head>').replace(/<body([^>]*)>/i, `<body$1><header class="remote-host-bar"><span>Private connection · Runs on <strong>${escape(config.hostname.split('.')[0])}</strong></span><form method="post" action="/remote/logout"><button type="submit" title="Revoke pairing for this browser. Closing the tab keeps it paired.">Sign out</button></form></header>`).replace(/<\/body>/i, '<script src="/remote/client.js" defer></script></body>');
                 return send(res, 200, text, 'text/html; charset=utf-8');
               }
               const sanitized = sanitize(route.pathname, JSON.parse(text));

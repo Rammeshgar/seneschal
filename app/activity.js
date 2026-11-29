@@ -87,7 +87,29 @@ function createChatProgress() {
     view() { return { loaded, rows: Array.from(rows.values()).filter(item => item.data).reverse() }; }
   };
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { ...SeneschalChart, createChatProgress };
+// Only engine-reported plan/checklist state and explicit tool lifecycle metadata.
+const SeneschalProgress = (() => {
+  const statuses = new Set(['pending', 'in_progress', 'completed', 'cancelled']);
+  const normalizePlan = todos => (Array.isArray(todos) ? todos : []).slice(0, 100).filter(item => item && typeof item.content === 'string' && item.content.trim()).map(item => ({ content: item.content.trim().slice(0, 600), status: statuses.has(item.status) ? item.status : 'pending' }));
+  const isSequential = name => /^sequential[_-]?thinking(?:[_-]sequential[_-]?thinking)?$/i.test(String(name || ''));
+  function stepMetadata(part) {
+    const input = part?.state?.input || {};
+    const positive = value => Number.isSafeInteger(value) && value > 0 && value <= 10000 ? value : null;
+    return { number: positive(input.thoughtNumber), total: positive(input.totalThoughts), revision: input.isRevision === true, more: typeof input.nextThoughtNeeded === 'boolean' ? input.nextThoughtNeeded : null };
+  }
+  function stepText(part) {
+    const step = stepMetadata(part);
+    return [step.number ? `Planning step ${step.number}${step.total ? ` of ${step.total} (estimated)` : ''}` : 'Structured planning tool', step.revision ? 'Reconsidering an earlier step' : '', step.more === true ? 'Further review requested' : step.more === false ? 'Tool reported no further steps needed' : ''].filter(Boolean).join(' · ');
+  }
+  function progressLabel(status, todos, hasEvents) {
+    const done = todos.filter(item => item.status === 'completed').length;
+    const plan = todos.length ? `${done}/${todos.length} steps complete` : '';
+    const lifecycle = ({ busy:'Working', retry:'Retrying', idle:'Idle' })[status] || (hasEvents ? 'Observed activity' : 'No activity yet');
+    return [lifecycle, plan].filter(Boolean).join(' · ');
+  }
+  return { normalizePlan, isSequential, stepMetadata, stepText, progressLabel };
+})();
+if (typeof module !== 'undefined' && module.exports) module.exports = { ...SeneschalChart, createChatProgress, progress: SeneschalProgress };
 (() => {
   'use strict';
   if (typeof document === 'undefined') return;
@@ -527,7 +549,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = { ...Senes
   // Refresh formatted dates and counts locally; language changes never operate
   // the service or reload history. Preserve the current view, focus and scroll.
   window.addEventListener('seneschal:languagechange', () => { if (dialog.open) render(true); renderLive(true); });
-  window.SeneschalActivity = { open: button => open('overview', button), openSession,
+  window.SeneschalActivity = { open: button => open('overview', button), openSession, progress: SeneschalProgress,
     revision: progress.revision,
     restore(id, messages, since) { progress.restore(id, messages, since); if (chatActivity.open) renderChatProgress(); },
     disconnect() { progress.disconnect(); if (chatActivity.open) renderChatProgress(); }

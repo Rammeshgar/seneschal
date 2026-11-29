@@ -31,7 +31,9 @@
     const rand=()=>{seed^=seed<<13;seed^=seed>>>17;seed^=seed<<5;return(seed>>>0)/4294967296;};
     const ir=(a,b)=>Math.floor(a+rand()*(b-a+1));
     const ctx=()=>K.context();
+    const daylightWorlds={"observatory":{"sky":"#79a2a6","horizon":"#d7ccaa","dark":"#284c4b","deep":"#3e6668","rock":"#718f89","edge":"#aec5b5","green":"#527c68","leaf":"#9cb88b","warm":"#b99561","hot":"#ffe4a7","teal":"#4b9d91","pink":"#cfa9a4","snow":"#dfdfc6","water":"#759e9f","wood":"#897455","woodLight":"#c1a177","daylight":true},"sleeper":{"sky":"#84a8ad","horizon":"#d4c7a2","dark":"#30483f","deep":"#536a5b","rock":"#809786","edge":"#b5c0a4","green":"#61856b","leaf":"#a3ba87","warm":"#c4a16e","hot":"#ffe5b2","teal":"#78b0a4","pink":"#d5aaa5","snow":"#e0dfcc","water":"#8caba4","wood":"#927b57","woodLight":"#c6a571","daylight":true},"pelagic":{"sky":"#25606c","horizon":"#58a6a0","dark":"#173e4c","deep":"#245565","rock":"#416e72","edge":"#75aaa5","green":"#426f65","leaf":"#7aaa8c","warm":"#c6b57c","hot":"#e4e0b6","teal":"#8fdbca","pink":"#c8a6b5","snow":"#b7d3c9","water":"#357b89","wood":"#4b7169","woodLight":"#81a496","daylight":true},"sanctuary":{"sky":"#8ca6ab","horizon":"#e0c4a4","dark":"#304b43","deep":"#416356","rock":"#9baa9a","edge":"#ccd0ad","green":"#739474","leaf":"#b0c491","warm":"#c3a270","hot":"#f7ddb0","teal":"#73afa2","pink":"#e0b9bc","snow":"#e2d9c6","water":"#83a69b","wood":"#947a56","woodLight":"#c2a46d","daylight":true}};
     function colors(p){
+      if(p.palette==='daylight')return {...daylightWorlds[id]};
       const warm=p.palette==='ember',rose=p.palette==='sakura';
       return{sky: warm?'#292440':rose?'#161e39':'#091a29',horizon:warm?'#9b727e':rose?'#667b91':'#335e6b',
         dark:'#091820',deep:'#10282f',rock:warm?'#48414e':rose?'#304554':'#24444a',edge:warm?'#93817f':'#6c9292',
@@ -83,8 +85,13 @@
         }ctx().globalAlpha=1;
       });return layer;});
     }
-    function moon(x,y,rr){for(let yy=-rr;yy<=rr;yy++){const span=Math.floor(Math.sqrt(rr*rr-yy*yy));r(x-span,y+yy,span*2+1,1,mix(C.snow,C.horizon,(yy+rr)/(rr*2)*.3));}ctx().globalAlpha=.12;for(let i=0;i<32;i++){const a=rand()*TAU,d=rand()*rr*.78,cr=2+i%4;disk(x+Math.cos(a)*d,y+Math.sin(a)*d,cr,C.rock);r(x+Math.cos(a)*d-cr,y+Math.sin(a)*d-cr,cr,1,C.hot);}ctx().globalAlpha=1;}
-    function stars(){for(let i=0;i<170;i++){const x=ir(5,955),y=ir(6,252);r(x,y,1,1,i%4?C.edge:C.hot);points.push({x,y,p:rand()*TAU});}}
+    function sun(x,y,rr){
+      glow(x,y,rr+21,'#ffe5ad',.065);
+      ctx().globalAlpha=.16;for(let i=0;i<8;i++){const a=i*TAU/8;line(x+Math.cos(a)*(rr+7),y+Math.sin(a)*(rr+7),x+Math.cos(a)*(rr+12),y+Math.sin(a)*(rr+12),'#f5cc80');}ctx().globalAlpha=1;
+      for(let yy=-rr;yy<=rr;yy++){const span=Math.floor(Math.sqrt(rr*rr-yy*yy));r(x-span,y+yy,span*2+1,1,mix('#fff1bf','#f3bd65',(yy+rr)/(rr*2)*.65));}
+    }
+    function moon(x,y,rr){if(C.daylight){sun(x,y,Math.round(rr*.8));for(let i=0;i<32;i++){rand();rand();}return;}for(let yy=-rr;yy<=rr;yy++){const span=Math.floor(Math.sqrt(rr*rr-yy*yy));r(x-span,y+yy,span*2+1,1,mix(C.snow,C.horizon,(yy+rr)/(rr*2)*.3));}ctx().globalAlpha=.12;for(let i=0;i<32;i++){const a=rand()*TAU,d=rand()*rr*.78,cr=2+i%4;disk(x+Math.cos(a)*d,y+Math.sin(a)*d,cr,C.rock);r(x+Math.cos(a)*d-cr,y+Math.sin(a)*d-cr,cr,1,C.hot);}ctx().globalAlpha=1;}
+    function stars(){for(let i=0;i<170;i++){const x=ir(5,955),y=ir(6,252),phase=rand()*TAU;if(!C.daylight){r(x,y,1,1,i%4?C.edge:C.hot);points.push({x,y,p:phase});}}}
     function pine(x,y,h,color,detail=true){
       r(x-2,y-h*.65,3,h*.65,C.dark);
       for(let i=0;i<7;i++){const yy=y-h+i*h*.112,wide=(i+1)*h*.052;poly([[x,yy-8],[x-wide,yy+h*.25],[x+wide,yy+h*.25]],color);if(detail&&i%2===0)line(x,yy+1,x+wide*.65,yy+h*.2,mix(color,C.edge,.13));}
@@ -258,7 +265,7 @@
       for(let stalk=0;stalk<4;stalk++){const xx=3+stalk*11;line(xx,540,xx+stalk*5,388-stalk*8,C.deep,3);for(let j=0;j<5;j++){const yy=413+j*19,sgn=j%2?1:-1;line(xx,yy,xx+sgn*22,yy-12,C.green);for(let k=0;k<4;k++)poly([[xx+sgn*(5+k*5),yy-3-k*2],[xx+sgn*(15+k*6),yy-20-k*2],[xx+sgn*(12+k*6),yy-6-k*2]],k%3?C.green:C.leaf);}}
     }
     function bakeObservatory(){
-      gradient(C.sky,C.horizon);airgrain(0,320,C.snow,.045);stars();glow(231,95,92,C.teal,.045);moon(224,92,32);disk(235,83,29,C.sky);
+      gradient(C.sky,C.horizon);airgrain(0,320,C.snow,.045);stars();glow(231,95,92,C.teal,.045);moon(224,92,32);if(!C.daylight)disk(235,83,29,C.sky);
       litCloud(21,120,268,28,C.teal);litCloud(593,83,341,24,C.snow);
       strata([[-30,227],[34,199],[65,214],[112,153],[149,187],[192,165],[241,223],[281,235],[330,201],[376,151],[397,168],[429,108],[455,146],[484,141],[530,208],[570,234],[613,219],[663,176],[695,193],[735,140],[767,171],[795,156],[847,209],[903,196],[978,242]],mix(C.rock,C.horizon,.47),true);
       mistBank(251,63,C.horizon,.15);
@@ -330,7 +337,7 @@
       });return layer;});
     }
     function bakeSleeper(){
-      gradient(C.sky,C.horizon);airgrain(0,360,C.snow,.045);stars();moon(663,128,36);litCloud(24,167,481,31,C.pink);litCloud(710,127,264,21,C.snow);
+      gradient(C.sky,C.horizon);airgrain(0,360,C.snow,.045);stars();moon(C.daylight?552:663,128,36);litCloud(24,167,481,31,C.pink);litCloud(710,127,264,21,C.snow);
       strata([[-10,289],[51,257],[94,231],[117,249],[159,202],[197,232],[232,218],[269,255],[311,247],[353,192],[385,220],[413,205],[458,251],[508,270],[546,229],[584,239],[633,194],[680,221],[714,207],[759,257],[798,252],[844,217],[885,231],[938,197],[974,245]],mix(C.rock,C.horizon,.37),true);mistBank(278,52,C.horizon,.17);
       // Interior is cached separately so the world can glide behind real window frames.
       K.paint(front,()=>{
@@ -550,7 +557,7 @@
     const bakers={observatory:bakeObservatory,sleeper:bakeSleeper,pelagic:bakePelagic,sanctuary:bakeSanctuary};
     const drawers={observatory:drawObservatory,sleeper:drawSleeper,pelagic:drawPelagic,sanctuary:drawSanctuary};
     return{
-      bake(p){prefs=p;C=colors(p);seed=71831;points=[];blooms.clear();aurora=[];journey=[];base=K.layer();front=K.layer();K.paint(base,()=>{bakers[id]();if(id!=='sleeper')({observatory:refineObservatory,pelagic:refinePelagic,sanctuary:refineSanctuary}[id])();});if(id==='sleeper'){K.paint(front,refineSleeper);bakeJourney();}if(id==='observatory')bakeAurora();},
+      bake(p){prefs=p;C=colors(p);seed=71831;points=[];blooms.clear();aurora=[];journey=[];base=K.layer();front=K.layer();K.paint(base,()=>{bakers[id]();if(id!=='sleeper')({observatory:refineObservatory,pelagic:refinePelagic,sanctuary:refineSanctuary}[id])();});if(id==='sleeper'){K.paint(front,refineSleeper);bakeJourney();}if(id==='observatory'&&!C.daylight)bakeAurora();},
       draw(t,p,m,pan){ctx().save();ctx().translate(Math.round(pan.x*.4),Math.round(pan.y*.4));drawers[id](t,p,m);ctx().restore();},
       effect(kind,t,point){trigger[kind]=t;if(kind==='light')lights=!lights;if(kind==='water'&&id==='sleeper')curtains=!curtains;if(kind==='water'&&(id==='observatory'||id==='sanctuary')){const q=point||(id==='observatory'?{x:385,y:390}:{x:505,y:511});ripples.push({...q,t});if(ripples.length>12)ripples.shift();}},
       pointer(x,y){return spots(id).find(q=>x>=q.x&&x<=q.x+q.w&&y>=q.y&&y<=q.y+q.h);},

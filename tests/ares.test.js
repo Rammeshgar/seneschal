@@ -5,8 +5,8 @@ const root = path.resolve(__dirname, '..'), read = name => fs.readFileSync(path.
 const code = read('app/ares.js');
 function fixture(saved = 'false', loading, layoutValue = null, dockVersion = 'top-v1') {
   const elements = {}, events = {}, storage = {}, views = [];
-  const element = id => elements[id] ||= { hidden: true, checked: false, style: {}, textContent: '', attrs: {}, events: {}, setAttribute(name, value) { this.attrs[name] = value; }, addEventListener(name, callback) { this.events[name] = callback; }, replaceChildren() {}, focus() { this.focused = true; }, getBoundingClientRect() { return id === 'composerForm' ? { top: 580, right: 380 } : { bottom: 150 }; } };
-  const document = { readyState: 'loading', hidden: false, getElementById: element, addEventListener(name, callback) { events[name] = callback; } };
+  const element = id => elements[id] ||= { hidden: true, checked: false, style: {setProperty(){}}, appendChild(child){child.parentNode=this;}, clientWidth:390, children:[], classList:{toggle(){},contains(){return false;}}, textContent: '', attrs: {}, events: {}, setAttribute(name, value) { this.attrs[name] = value; }, addEventListener(name, callback) { this.events[name] = callback; }, replaceChildren() {}, focus() { this.focused = true; }, getBoundingClientRect() { return id === 'composerForm' ? { top: 580, right: 380 } : { bottom: 150 }; } };
+  const document = { body:{append(){}}, createElement:()=>Object.assign(element('dragPreview'),{remove(){this.removed=true;}}), readyState: 'loading', hidden: false, getElementById: element, addEventListener(name, callback) { events[name] = callback; } };
   const reduced = { matches: false, addEventListener() {} };
   const window = { innerWidth: 390, innerHeight: 844, matchMedia: () => reduced, addEventListener(name, callback) { events[name] = callback; } };
   const intersections = [];
@@ -95,21 +95,21 @@ test('small keyboard viewports, background tabs and reduced motion pause without
   f.document.hidden = true; f.events.visibilitychange(); assert.equal(view.visible, false);
   f.document.hidden = false; f.reduced.matches = true; f.events.visibilitychange(); assert.equal(view.paused, true);
   f.elements.composerForm.getBoundingClientRect = () => ({ top: 220, right: 380 }); f.events.resize();
-  assert.equal(f.elements.aresCompanion.hidden, true); assert.equal(f.storage['seneschal-ares-visible'], 'true');
+  assert.equal(f.elements.aresCompanion.hidden, false); assert.equal(view.visible, false, 'short view keeps a compact Restore/Full-screen bar'); assert.equal(f.storage['seneschal-ares-visible'], 'true');
   f.events.beforeunload(); assert.equal(view.disposed, true);
 });
 
 test('pointer movement and resize are bounded above the composer; cancelled gestures restore previous geometry', async () => {
-  const f = fixture('true'); await settled(); const panel = f.elements.aresCompanion;
+  const f = fixture('true', undefined, '{"floating":true,"width":260,"height":260,"x":1,"y":1}'); await settled(); f.window.innerWidth=1400; f.events.resize(); const panel = f.elements.aresCompanion;
   const start = { ...panel.style }, event = (x, y) => ({ pointerId: 3, button: 0, isPrimary: true, clientX: x, clientY: y, preventDefault() {} });
   f.elements.aresDrag.events.pointerdown(event(100, 100)); f.elements.aresDrag.events.pointermove(event(60, 70));
-  assert.ok(parseFloat(panel.style.left) < parseFloat(start.left));
+  assert.equal(panel.style.left, start.left, 'drag preview leaves the real card in its lane');
   f.elements.aresDrag.events.pointercancel(); assert.equal(panel.style.left, start.left); assert.equal(panel.style.top, start.top);
   f.elements.aresDrag.events.pointerdown(event(100, 100)); f.elements.aresDrag.events.pointermove(event(-10000, 10000)); f.elements.aresDrag.events.pointerup();
   assert.ok(parseFloat(panel.style.left) >= 8); assert.ok(parseFloat(panel.style.top) + parseFloat(panel.style.height) <= 572);
   assert.equal(JSON.parse(f.storage['seneschal-ares-layout']).floating, true);
   f.elements.aresResize.events.pointerdown(event(100, 100)); f.elements.aresResize.events.pointermove(event(10000, 10000)); f.elements.aresResize.events.pointerup();
-  assert.ok(parseFloat(panel.style.width) <= 374); assert.ok(parseFloat(panel.style.top) + parseFloat(panel.style.height) <= 572);
+  assert.ok(parseFloat(panel.style.width) <= 420); assert.ok(parseFloat(panel.style.top) + parseFloat(panel.style.height) <= 572);
 });
 
 test('minimize suspends graphics, maximize does not start voice, and Restore and Reset preserve the conversation', async () => {
@@ -123,7 +123,7 @@ test('minimize suspends graphics, maximize does not start voice, and Restore and
   f.elements.aresTalk.events.click(); assert.equal(voiceClicks, 1);
   f.ares.setState('Listening'); assert.equal(f.elements.aresTalk.textContent, 'Stop Talk');
   f.elements.aresStage.events.cancel({ preventDefault() {} }); assert.equal(f.elements.aresStage.open, false); assert.equal(voiceClicks, 1); assert.equal(f.views[0].disposed, false);
-  f.elements.aresReset.events.click(); assert.equal(JSON.parse(f.storage['seneschal-ares-layout']).floating, false); assert.equal(f.views[0].visible, true);
+  f.elements.aresReset.events.click(); assert.equal(JSON.parse(f.storage['seneschal-ares-layout']).floating, false); assert.equal(f.views[0].visible, true, 'Reset shows a compact character preview when the phone has room');
   assert.equal(f.elements.aresStatus.textContent, 'Listening', 'layout controls leave Talk state unchanged');
 });
 
@@ -142,35 +142,24 @@ test('legacy floating positions are constrained to the conversation instead of o
   assert.ok(parseFloat(style.left) >= 38); assert.ok(parseFloat(style.left) + parseFloat(style.width) <= 342);
 });
 
-test('drag preview crosses into the entire sidebar; cancel restores geometry and release docks without covering controls', async () => {
-  const f = fixture('true', undefined, '{"floating":true,"width":210,"height":260,"x":0,"y":0}'); await settled();
-  const classes = new Set(['open']), inspector = f.elements.inspector;
-  inspector.classList = { contains: value => classes.has(value), toggle(value, on) { if (on) classes.add(value); else classes.delete(value); } };
-  inspector.getBoundingClientRect = () => ({ left: 250, right: 390, top: 150, bottom: 844 });
-  f.elements.aresSidebarSlot.appendChild = function(child) { child.parentNode = this; };
-  f.document.querySelector = selector => selector === '.conversation-panel' ? { getBoundingClientRect: () => ({ left: 0, right: 250 }) } : null;
-  f.events.resize(); const initial = { ...f.elements.aresCompanion.style };
-  const event = (x, y) => ({ pointerId: 7, button: 0, isPrimary: true, clientX: x, clientY: y, preventDefault() {} });
-  f.elements.aresDrag.events.pointerdown(event(60, 180));
-  f.elements.aresDrag.events.pointermove(event(330, 600));
-  const preview = f.elements.aresCompanion.style;
-  assert.ok(parseFloat(preview.left) + parseFloat(preview.width) > 250);
-  assert.ok(parseFloat(preview.top) + parseFloat(preview.height) > 580, 'drag can reach the empty lower sidebar');
-  assert.equal(f.elements.aresCompanion.hidden, false); assert.equal(classes.has('ares-drop-target'), true);
-  assert.equal(f.elements.aresStatus.textContent, 'Release to dock in sidebar');
-  f.elements.aresDrag.events.pointercancel(event(330, 600));
-  assert.deepEqual(f.elements.aresCompanion.style, initial); assert.equal(classes.has('ares-drop-target'), false);
-  classes.delete('open');
-  f.elements.aresDrag.events.pointerdown(event(60, 180)); f.elements.aresDrag.events.pointermove(event(330, 300));
-  assert.equal(classes.has('ares-drop-target'), false, 'closed sidebar is not a drop target');
-  f.elements.aresDrag.events.pointerup(event(330, 300));
-  assert.equal(JSON.parse(f.storage['seneschal-ares-layout']).floating, true);
-  assert.ok(parseFloat(f.elements.aresCompanion.style.left) + parseFloat(f.elements.aresCompanion.style.width) <= 242);
-  classes.add('open');
-  f.elements.aresDrag.events.pointerdown(event(60, 180)); f.elements.aresDrag.events.pointermove(event(330, 300));
-  f.elements.aresDrag.events.pointerup(event(330, 300));
-  assert.equal(f.elements.aresCompanion.parentNode, f.elements.aresSidebarSlot, 'upper-half drop docks too');
-  assert.equal(JSON.parse(f.storage['seneschal-ares-layout']).floating, false); assert.equal(classes.has('ares-drop-target'), false);
+test('drag preview can target the entire sidebar while the real card stays beside messages', async () => {
+  const f = fixture('true', undefined, '{"floating":true,"width":260,"height":260,"x":0,"y":0}'); await settled();
+  f.window.innerWidth=1400;
+  const classes = new Set(['open']), inspector=f.elements.inspector;
+  f.elements.appShell.classList={contains:value=>value==='right-panel-collapsed'};
+  inspector.classList={contains:value=>classes.has(value),toggle(value,on){if(on)classes.add(value);else classes.delete(value);}};
+  inspector.getBoundingClientRect=()=>({left:1000,right:1400,top:150,bottom:844});
+  f.document.querySelector=selector=>selector==='.conversation-panel'?{getBoundingClientRect:()=>({left:0,right:1000})}:null;
+  f.events.resize(); const initial={...f.elements.aresCompanion.style};
+  const event=(x,y)=>({pointerId:7,button:0,isPrimary:true,clientX:x,clientY:y,preventDefault(){}});
+  f.elements.aresDrag.events.pointerdown(event(60,180));f.elements.aresDrag.events.pointermove(event(1250,600));
+  assert.deepEqual(f.elements.aresCompanion.style,initial,'real card does not cover the composer during a drag');
+  assert.equal(classes.has('ares-drop-target'),true);assert.equal(f.elements.dragPreview.textContent,'Release to dock in sidebar');
+  f.elements.aresDrag.events.pointercancel(event(1250,600));assert.deepEqual(f.elements.aresCompanion.style,initial);assert.equal(classes.has('ares-drop-target'),false);
+  classes.delete('open');f.elements.aresDrag.events.pointerdown(event(60,180));f.elements.aresDrag.events.pointermove(event(1250,300));
+  assert.equal(classes.has('ares-drop-target'),false);f.elements.aresDrag.events.pointerup(event(1250,300));assert.equal(JSON.parse(f.storage['seneschal-ares-layout']).floating,true);
+  classes.add('open');f.elements.aresDrag.events.pointerdown(event(60,180));f.elements.aresDrag.events.pointermove(event(1250,300));f.elements.aresDrag.events.pointerup(event(1250,300));
+  assert.equal(f.elements.aresCompanion.parentNode,f.elements.aresSidebarSlot);assert.equal(JSON.parse(f.storage['seneschal-ares-layout']).floating,false);
 });
 
 test('camera touch, keyboard and reset change only orientation; cancellation restores it and saved angles reload', async () => {

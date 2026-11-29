@@ -29,20 +29,20 @@
 }
 
 html[data-theme="day"] {
-  --canvas: #e9e5da;
-  --canvas-deep: #dcd6c8;
-  --raised: #f7f4ec;
-  --raised-2: #ece7dc;
-  --recessed: #d8d2c5;
-  --ink: #101215;
-  --muted: #556069;
+  --canvas: #bfcec5;
+  --canvas-deep: #acbfb6;
+  --raised: #e0e3d7;
+  --raised-2: #d1dcd0;
+  --recessed: #c9d5ca;
+  --ink: #203c37;
+  --muted: #4b625a;
   --faint: #78838c;
   --line: rgba(16, 18, 21, 0.14);
   --line-strong: rgba(16, 18, 21, 0.24);
-  --forest: #14736b;
+  --forest: #10695e;
   --forest-deep: #0d4c47;
   --clay: #c94e48;
-  --ochre: #b96c19;
+  --ochre: #976022;
   --cobalt: #356b8f;
   --danger: #b83e38;
   --shadow: 0 24px 70px rgba(16, 18, 21, 0.14);
@@ -165,9 +165,27 @@ kbd { padding: 3px 6px; border: 1px solid var(--line); border-bottom-color: var(
 .pixel-glyph i:nth-child(1) { grid-column: 2; background: var(--ochre); }.pixel-glyph i:nth-child(2) { grid-column: 1; grid-row: 2; background: var(--clay); }.pixel-glyph i:nth-child(3) { grid-column: 3; grid-row: 2; background: var(--cobalt); }.pixel-glyph i:nth-child(4) { grid-column: 2; grid-row: 3; }
 .theme-switch { height: 32px; display: flex; align-items: center; gap: 8px; padding: 0 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--raised); color: var(--muted); cursor: pointer; font-size: 10px; font-weight: 650; }
 .theme-track { position: relative; display: flex; align-items: center; justify-content: space-between; width: 43px; height: 21px; padding: 0 4px; background: var(--recessed); border: 1px solid var(--line); border-radius: 6px; }
+.theme-switch #themeLabel { min-width: 3.25em; text-align: start; }
 .theme-track i { font-style: normal; font-size: 11px; z-index: 1; }
 .theme-track b { position: absolute; left: 2px; top: 2px; width: 15px; height: 15px; border-radius: 4px; background: var(--ochre); transition: transform .22s ease, background .22s ease; }
 html[data-theme="night"] .theme-track b { transform: translateX(22px); background: var(--cobalt); }
+/* Named surfaces settle around a live pixel world. Messages never move. */
+html.theme-changing { view-transition-name: none; }
+/* Snapshot destination materials atomically; hover color transitions must not
+   freeze old fills with new text in the appearance snapshots. */
+html.theme-changing *,html.theme-changing *::before,html.theme-changing *::after { transition:none !important; }
+html.theme-changing .topbar { view-transition-name: appearance-topbar; }
+html.theme-changing .sidebar { view-transition-name: appearance-sidebar; }
+html.theme-changing .inspector { view-transition-name: appearance-inspector; }
+html.theme-changing .composer { view-transition-name: appearance-composer; }
+html.theme-changing .conversation-history { view-transition-name: appearance-history; }
+html.theme-changing .welcome { view-transition-name: appearance-welcome; }
+html.theme-changing .session-header { view-transition-name: appearance-heading; }
+html.theme-changing::view-transition { pointer-events: none; }
+html.theme-changing::view-transition-group(*) { animation-duration: 2000ms; }
+html.theme-changing .theme-track b { transition-duration: 680ms; transition-timing-function: cubic-bezier(.22,.8,.22,1); }
+@media (prefers-reduced-motion: reduce) { .theme-track b { transition: none; } }
+
 .avatar { width: 32px; height: 32px; border: 1px solid color-mix(in srgb, var(--forest) 55%, var(--line)); border-radius: 7px; background: color-mix(in srgb, var(--forest) 22%, var(--raised)); color: var(--forest); font: 750 10px/1 ui-monospace, monospace; cursor: pointer; }
 
 .sidebar { position: relative; z-index: 2; display: flex; flex-direction: column; min-height: 0; background: color-mix(in srgb, var(--raised) 97%, transparent); border: 1px solid var(--line); border-radius: 3px 3px 3px 10px; padding: 13px 11px 11px; }
@@ -969,6 +987,12 @@ button:focus-visible, select:focus-visible, textarea:focus-visible, input:focus-
 @media (max-width: 680px) {
   :root { --topbar: 54px; }
   .app-shell { display: grid; grid-template-columns: 1fr; grid-template-rows: var(--topbar) 1fr; padding: 4px; }
+  .app-shell.left-panel-collapsed { grid-template-columns: minmax(0, 1fr); }
+  .app-shell.left-panel-collapsed > .sidebar { padding: 13px 11px 11px; }
+  .app-shell.left-panel-collapsed .sidebar > .side-scroll { display: block; }
+  .app-shell.left-panel-collapsed .sidebar > .sidebar-footer { display: flex; }
+  .app-shell.left-panel-collapsed .sidebar-head-controls { display: flex; }
+  .app-shell.left-panel-collapsed .sidebar-head-controls .new-session { display: inline-flex; }
   .topbar { grid-template-columns: auto minmax(0, 1fr) auto; padding: 0 7px; gap: 7px; }
   .brand { width: 34px; overflow: hidden; }.brand-copy { display: none; }
   .top-model { min-width: 0; }.connection-pill { display: none; }
@@ -1082,7 +1106,7 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
 
 @media (prefers-reduced-motion: reduce) {
   html { --motion-reduced: 1; }
-  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
 .message-content .markdown-table-scroll, .release-notes .markdown-table-scroll { max-width:100%; overflow-x:auto; margin:18px 0; border:1px solid var(--border, #35434b); border-radius:12px; }
 .markdown-table-scroll table { width:100%; border-collapse:collapse; font-size:15px; line-height:1.6; }
@@ -1212,8 +1236,20 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
 .tool-part[open] > .tool-summary .tool-chevron { transform: rotate(180deg); }
 .tool-detail-title { padding: 8px 10px; border-top: 1px solid var(--line); overflow-wrap: anywhere; color: var(--muted); font: 500 12px/1.5 ui-monospace, monospace; }
 /* One flow owner: messages, decision notices and input never share coordinates. */
-.conversation-panel > .message-scroll { flex: 1 1 80px; min-height: 64px; scroll-padding-block: 16px; }
-.conversation-panel > .welcome { min-height: 0; padding-bottom: 24px; overflow-y: auto; }
+.conversation-panel { container-type: inline-size; }
+.conversation-content { flex: 1 1 0; min-height: 0; min-width: 0; display: flex; flex-direction: column; position: relative; }
+.conversation-history { position: relative; display: flex; flex-direction: column; flex: 1 1 80px; min-height: 64px; min-width: 0; }
+.conversation-history:has(> .message-scroll[hidden]) { display: none; }
+.conversation-history > .message-scroll { flex: 1 1 0; min-height: 0; scroll-padding-block: 16px; }
+/* The step navigator overlays the history's gutter; it must not add scrollable
+   content after the last reply or cover the composer when the input grows. */
+.conversation-history > .message-map { position: absolute; float: none; top: 12px; bottom: auto; right: 8px; margin: 0; max-height: min(48vh, 420px, calc(100% - 24px)); }
+.app-shell.message-maximized .message-map { display: none; }
+.conversation-content > .welcome { min-height: 0; padding-bottom: 24px; overflow-y: auto; }
+.conversation-panel > .pinned-message-shelf { position: relative; z-index: 2; flex: none; width: calc(100% - 24px); margin: 8px 12px 0; }
+.conversation-panel > .pinned-message-shelf .pinned-message-list { max-height: min(16dvh, 144px); overflow-y: auto; overscroll-behavior: contain; }
+#instructionProjectSelect { width: 100%; min-height: 44px; padding: 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--recessed); color: var(--ink); font: inherit; }
+#instructionProjectHelp { color: var(--muted); font-size: 13px; line-height: 1.5; }
 .conversation-panel .message-list { padding-bottom: 24px; }
 .conversation-bottom { position: relative; z-index: 4; flex: 0 1 auto; display: flex; flex-direction: column; gap: 10px; min-height: 0; max-height: calc(100% - 80px); width: min(1000px, calc(100% - 32px)); margin: 0 auto; padding: 8px 0 16px; }
 .conversation-notices { flex: 0 1 auto; display: grid; gap: 10px; min-height: min(128px, 25dvh); max-height: min(34dvh, 340px); overflow-y: auto; overscroll-behavior: contain; scroll-padding: 6px; padding: 2px; }
@@ -1274,9 +1310,11 @@ html[data-theme="day"] .permission-actions .allow { color: #fff; }
   .conversation-panel > .session-header .eyebrow { display: none; }
   .conversation-panel > .session-header h1 { font-size: 18px; }
   .conversation-panel > .session-header .session-actions { flex-wrap: nowrap; max-width: 100%; overflow-x: auto; }
-  .conversation-panel > .message-scroll { flex-basis: 0; min-height: 0; }
+  .conversation-content > .conversation-history { flex-basis: 0; min-height: 0; }
+  .message-map { display: none; }
   .conversation-notices { min-height: 60px; }
   .conversation-bottom { gap: 6px; padding-top: 4px; padding-bottom: 6px; }
+  .conversation-content > .conversation-bottom { max-height: 100%; }
   .conversation-bottom .composer #promptInput { min-height: 44px; max-height: 60px; }
   .conversation-bottom .composer.expanded #promptInput { min-height: 60px; max-height: 80px; }
   .conversation-bottom .composer .chat-agent-activity[open] { max-height: 60px; }
@@ -1472,3 +1510,9 @@ body :is(.compact-nav,.sidebar-footer,.ares-companion header,.ares-controls) :is
     transition: none !important;
   }
 }
+
+/* Day Studio: mineral greens, warm paper and deep ink instead of white chrome. */
+html[data-theme="day"] .topbar { background:color-mix(in srgb,var(--raised-2) 96%,transparent); }
+html[data-theme="day"] :is(.composer,.message.assistant .message-body,.creator-panel,.guide-dialog) { box-shadow:inset 0 1px rgba(255,255,239,.25),var(--shadow-soft); }
+html[data-theme="day"] .welcome h1 em { color:#91602e; text-shadow:0 2px 16px #c7d0bd88; }
+html[data-theme="day"] .welcome-copy { color:#344f48; }

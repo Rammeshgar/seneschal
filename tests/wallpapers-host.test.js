@@ -96,7 +96,7 @@ test('saved eight-world preferences and selection remain compatible after adding
 
 test('automatic palette follows theme while explicit palette remains stable', () => {
   const f = browser(); assert.equal(f.rendererLog.at(-1).prefs.palette, 'nocturne');
-  f.mutate('data-theme', 'day'); assert.equal(f.rendererLog.at(-1).prefs.palette, 'ember');
+  f.mutate('data-theme', 'day'); assert.equal(f.rendererLog.at(-1).prefs.palette, 'daylight');
   f.host.change('palette', 'sakura', true); f.mutate('data-theme', 'night'); assert.equal(f.rendererLog.at(-1).prefs.palette, 'sakura'); f.host.dispose();
 });
 
@@ -230,4 +230,18 @@ test('markup provides native labeled dialogs and keeps workspace art decorative'
   assert.match(css, /:focus-visible\s*\{[^}]*outline:/);
   assert.match(source, /prefers-reduced-motion:\s*reduce/);
   assert.doesNotMatch(source, /\b(?:fetch|WebSocket|EventSource|AudioContext|MediaRecorder|getUserMedia)\s*\(/);
+});
+
+
+test('explicit Day/Night synchronizes a manual scene palette, including paused or reduced-motion states', () => {
+  for(const options of [{reduced:true},{}]) {
+    const f=browser(options);f.host.change('palette','sakura',true);f.host.change('paused',true);
+    f.root.emit('seneschal-appearance',{detail:{type:'start',from:'night',to:'day',duration:0}});f.mutate('data-theme','day');f.root.emit('seneschal-appearance',{detail:{type:'finish',from:'night',to:'day'}});
+    assert.equal(f.host.preferences().scenes['pixel-city'].palette,'auto');assert.equal(f.rendererLog.at(-1).prefs.palette,'daylight');assert.equal(f.frames.size,0);f.host.dispose();
+  }
+});
+
+
+test('every pixel world selects true daylight in Day mode and nocturne in Night mode',()=>{
+ const f=browser();for(const world of catalog.filter(x=>x.kind!=='css')){f.host.select(world.id);f.mutate('data-theme','day');assert.equal(world.kind==='afterlight'?f.engines.at(-1).state.prefs.palette:f.rendererLog.at(-1).prefs.palette,'daylight',world.id);f.mutate('data-theme','night');assert.equal(world.kind==='afterlight'?f.engines.at(-1).state.prefs.palette:f.rendererLog.at(-1).prefs.palette,'nocturne',world.id);}f.host.dispose();
 });

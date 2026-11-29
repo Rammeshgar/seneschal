@@ -112,8 +112,8 @@
     projectAliases: storage.get("seneschal-project-aliases", {}),
     showArchivedSessions: false,
     showArchivedMessages: false,
-    railSections: storage.get("seneschal-rail-sections-v2", { projects: true, pinnedSessions: true, sessions: true, pins: true }),
-    inspectorSections: storage.get("seneschal-inspector-sections", { permissions: true, tools: true, browser: true, creative: true, code: true, budget: true, providers: true, pulse: true }),
+    railSections: storage.get("seneschal-rail-sections-v2", { projects: false, pinnedSessions: false, sessions: false, pins: false }),
+    inspectorSections: storage.get("seneschal-inspector-sections", { permissions: false, tools: true, browser: true, creative: true, code: true, budget: true, providers: true, pulse: false }),
     maximizedMessageID: "",
     editingMessageID: "",
     attachments: [],
@@ -419,21 +419,65 @@
     renderPulse();
   }
 
-  // Disabled by default; the optional local map receives only observed state
-  // and tool names. Raw IDs travel only to the authenticated PC-local host,
-  // where they are pseudonymized before forwarding to the isolated map.
-  const agenttrailFeed=(()=>{
-    if(location.protocol!=='http:'||location.hostname!=='127.0.0.1')return null;
+  // The desktop companion mirrors only status metadata from this authorized
+  // window's existing event flow. No prompt or tool content leaves this app.
+  const deskFeed = (() => {
+    if (location.protocol!=='http:' || location.hostname!=='127.0.0.1') return null;
+    const events=[],seen=new Map(),mapEvents=[],mapSeen=new Map();
     const toolNames=new Set(['read','write','edit','glob','grep','list','bash','task','webfetch','websearch','todowrite','todoread','question']);
-    const events=[],seen=new Map();let enabled=false,sending=false,lastSent=0,timer;
-    async function check(){try{const r=await fetch('/workspace/agenttrail-map',{credentials:'same-origin',cache:'no-store'});const d=r.ok?await r.json():null;enabled=d?.enabled===true;if(enabled&&!timer)timer=setInterval(snapshot,5000);else if(!enabled&&timer){clearInterval(timer);timer=null;events.length=0;seen.clear();}}catch{enabled=false;if(timer){clearInterval(timer);timer=null;}events.length=0;seen.clear();}}
-    function record(payload){if(!enabled)return;const props=payload.properties||{},part=props.part||{};const sessionID=part.sessionID||props.sessionID||props.info?.sessionID||(['session.created','session.deleted'].includes(payload.type)?props.info?.id:'');if(typeof sessionID!=='string')return;
-      let kind='',tool='',callID='';if(payload.type==='session.created')kind='start';else if(payload.type==='session.deleted')kind='end';else if(payload.type==='session.idle')kind='idle';else if(payload.type==='session.status')kind=props.status?.type==='idle'?'idle':['busy','retry'].includes(props.status?.type)?'working':'';else if(payload.type==='message.part.updated'&&part.type==='tool'){kind=({running:'tool-start',completed:'tool-end',error:'tool-error'})[part.state?.status]||'';tool=toolNames.has(part.tool)?part.tool:'tool';callID=part.callID||part.id||'';}
-      if(!kind)return;const at=Date.now(),key=kind+':'+sessionID+':'+callID;if(at-(seen.get(key)||0)<3000)return;seen.set(key,at);if(seen.size>256)seen.delete(seen.keys().next().value);events.push({kind,sessionID,tool,callID,at});if(events.length>64)events.shift();
+    let sending=false,lastSent=0,retryAfter=0;
+    function record(payload) {
+      const props=payload.properties||{},part=props.part||{};
+      // Raw identifiers remain in the authorized PC-only request; the relay
+      // pseudonymizes them before mapping. Never include text, paths or args.
+      const sessionID=part.sessionID||props.sessionID||props.info?.sessionID||(['session.created','session.deleted'].includes(payload.type)?props.info?.id:'');
+      if(typeof sessionID==='string'){
+        let kind='',mapTool='',callID='';
+        if(payload.type==='session.created')kind='start';
+        else if(payload.type==='session.deleted')kind='end';
+        else if(payload.type==='session.idle')kind='idle';
+        else if(payload.type==='session.status')kind=props.status?.type==='idle'?'idle':['busy','retry'].includes(props.status?.type)?'working':'';
+        else if(payload.type==='message.part.updated'&&part.type==='tool'){
+          kind=({running:'tool-start',completed:'tool-end',error:'tool-error'})[part.state?.status]||'';
+          mapTool=toolNames.has(part.tool)?part.tool:'tool';callID=part.callID||part.id||'';
+        }
+        if(kind){const at=Date.now(),key=kind+':'+sessionID+':'+callID;if(at-(mapSeen.get(key)||0)>=3000){mapSeen.set(key,at);if(mapSeen.size>256)mapSeen.delete(mapSeen.keys().next().value);mapEvents.push({kind,sessionID,tool:mapTool,callID,at});if(mapEvents.length>64)mapEvents.shift();}}
+      }
+      let type='',tool='';
+      if(payload.type==='session.created')type='session-started';
+      else if(payload.type==='session.idle')type='session-idle';
+      else if(payload.type==='session.error')type='session-error';
+      else if(payload.type==='session.status')type=props.status?.type==='idle'?'session-idle':props.status?.type==='busy'||props.status?.type==='retry'?'session-working':'';
+      else if(payload.type==='message.part.updated'&&part.type==='tool'){
+        const phase=part.state?.status;
+        type=({pending:'tool-pending',running:'tool-running',completed:'tool-completed',error:'tool-error'})[phase]||'';
+        tool=toolNames.has(part.tool)?part.tool:'tool';
+      }else if(payload.type==='permission.asked'||payload.type==='permission.updated')type='approval-requested';
+      else if(payload.type==='permission.replied')type='approval-resolved';
+      else if(payload.type==='message.part.updated'&&part.type==='text')type='message-progress';
+      if(!type)return;
+      const now=Date.now(),id=part.id||props.partID||props.sessionID||props.info?.id||'';
+      const key=type+':'+tool+':'+id;
+      if(now-(seen.get(key)||0)<3000)return;
+      seen.set(key,now);if(seen.size>180)seen.delete(seen.keys().next().value);
+      events.push({type,tool,at:now});if(events.length>20)events.shift();
     }
-    async function snapshot(){const now=Date.now();if(!enabled||sending||now-lastSent<4000||state.eventSource?.readyState!==EventSource.OPEN)return;sending=true;lastSent=now;try{const active=Object.entries(state.statuses||{}).filter(([,status])=>['busy','retry'].includes(status?.type)).slice(0,48).map(([id])=>id);await fetch('/workspace/agenttrail-map',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({connection:'online',agenttrailEvents:events,agenttrailActive:active})});}catch{}finally{sending=false;}}
-    void check();window.addEventListener('focus',check);window.addEventListener('pagehide',()=>{if(timer)clearInterval(timer);enabled=false;events.length=0;seen.clear();},{once:true});return {record,snapshot};
+    async function snapshot(){
+      const now=Date.now();if(sending||now<retryAfter||now-lastSent<4000)return;
+      sending=true;lastSent=now;
+      try{
+        const board=boardCounts(),agents=state.agentBoard?.agents||[];
+        const statuses=Object.values(state.statuses||{});
+        const counts={running:board.running,waiting:board.waiting,ready:board.ready,completed:agents.filter(a=>a.status==='complete').length,failed:agents.filter(a=>a.status==='failed').length,activeSessions:statuses.filter(s=>['busy','retry'].includes(s?.type)).length};
+        const connection=state.eventSource?.readyState===EventSource.OPEN?'online':state.eventSource?'reconnecting':'offline';
+        const agenttrailActive=Object.entries(state.statuses||{}).filter(([,status])=>['busy','retry'].includes(status?.type)).slice(0,48).map(([id])=>id);
+        const result=await fetch('/workspace/project-desk/summary',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({connection,counts,events,agenttrailEvents:mapEvents,agenttrailActive})});
+        if(!result.ok)retryAfter=Date.now()+60000;
+      }catch{retryAfter=Date.now()+30000;}finally{sending=false;}
+    }
+    return {record,snapshot};
   })();
+  if(deskFeed){window.setInterval(deskFeed.snapshot,5000);window.addEventListener('focus',deskFeed.snapshot);}
 
   function toast(message, kind = "") {
     const item = document.createElement("div");
@@ -473,13 +517,20 @@
     document.documentElement.dataset.theme = theme;
     storage.set("atelier-theme", theme);
     const night = theme === "night";
+    $('#themeSwitch').setAttribute('aria-pressed', String(night));
+    $('#themeSwitch').setAttribute('aria-label', 'Night theme');
     $("#themeLabel").textContent = night ? "Night" : "Day";
     $("#welcomePeriod").textContent = night ? "Night Studio" : "Day Atelier";
     $("#settingsTheme").textContent = night ? "Night Studio" : "Day Atelier";
     document.querySelector('meta[name="theme-color"]').content = night ? "#171a18" : "#f2f0ea";
   }
 
-  function toggleTheme() { setTheme(document.documentElement.dataset.theme === "night" ? "day" : "night"); }
+  function toggleTheme() {
+    const current = window.SeneschalAppearance?.target() || document.documentElement.dataset.theme;
+    const theme = current === 'night' ? 'day' : 'night';
+    if (window.SeneschalAppearance) window.SeneschalAppearance.run({ from: current, to: theme, apply: () => setTheme(theme) });
+    else setTheme(theme);
+  }
 
   function syncPanelState() {
     const shell = $("#appShell");
@@ -1178,6 +1229,7 @@
     if (!current) storage.set("atelier-model", state.selectedModel);
     renderModelCapability();
     renderModelVariants();
+    window.dispatchEvent(new CustomEvent('seneschal:modelschange'));
   }
 
   function renderModelPicker(query = els.modelSearch?.value || "") {
@@ -2238,7 +2290,7 @@
     const stack = [
       ["Persona", "global", els.personaEditor.value],
       ["General instructions", "global", els.generalEditor.value],
-      ["Project instructions", workingDirectory() ? basename(workingDirectory()) : "inactive", els.projectEditor.value],
+      ["Project instructions", workingDirectory() ? basename(workingDirectory()) : "inactive", state.instructionData.project?.content || ''],
       [`${selectedRole === "plan" ? "Plan" : "Build"} role`, "per request", selectedRole === "plan" ? els.planAgentEditor.value : els.buildAgentEditor.value]
     ];
     const cards = stack.map(([title, scope, content]) => `<article class="stack-card"><header><strong>${escapeHTML(title)}</strong><span>${escapeHTML(scope)}</span></header><pre>${escapeHTML(content.trim() || "No instructions saved.")}</pre></article>`).join("");
@@ -2253,19 +2305,11 @@
     if (!data) return;
     els.personaEditor.value = data.persona?.content || "";
     els.generalEditor.value = data.general?.content || "";
-    els.projectEditor.value = data.project?.content || "";
-    els.projectEditor.disabled = !data.project?.available;
+    populateProjectInstructions(state.instructionProjectData || data.project);
     els.buildAgentEditor.value = data.roles?.build || "";
     els.planAgentEditor.value = data.roles?.plan || "";
     $("#personaPath").textContent = shortManagedPath(data.persona?.path);
     $("#generalPath").textContent = shortManagedPath(data.general?.path);
-    $("#projectInstructionPath").textContent = shortManagedPath(data.project?.path);
-    const projectStatus = $("#projectInstructionStatus");
-    projectStatus.classList.toggle("ready", Boolean(data.project?.available));
-    $("span", projectStatus).textContent = data.project?.available ? `Editing rules for ${workingDirectory()}.` : "Select a project to edit its instructions.";
-    $('[data-save-instruction="project"]').disabled = !data.project?.available;
-    $('[data-undo-instruction="project"]').disabled = !data.project?.available;
-    $('[data-default-instruction="project"]').disabled = !data.project?.available;
     els.skillScope.querySelector('option[value="project"]').disabled = !data.project?.available;
     if (!data.project?.available && els.skillScope.value === "project") els.skillScope.value = "global";
     state.selectedSkills = state.selectedSkills.filter((key) => !key.startsWith("project:") || (data.skills || []).some((skill) => skillKey(skill) === key));
@@ -2276,6 +2320,45 @@
     state.instructionsDirty = false;
     setInstructionState("All changes saved");
     instructionFailure();
+  }
+
+  function populateProjectInstructions(project) {
+    const directory = state.instructionProjectDirectory ?? workingDirectory();
+    const picker = $('#instructionProjectSelect');
+    const choices = [...new Set([directory, ...directories()].filter(Boolean))];
+    picker.replaceChildren(new Option('Select a project…', ''), ...choices.map(dir => new Option(`${projectLabel(dir)} · ${dir}`, dir)));
+    picker.value = directory || '';
+    els.projectEditor.value = project?.content || '';
+    els.projectEditor.disabled = !project?.available;
+    $('#projectInstructionPath').textContent = project?.available ? `${projectLabel(directory)} · AGENTS.md` : 'No project selected';
+    const status = $('#projectInstructionStatus');
+    status.classList.toggle('ready', Boolean(project?.available));
+    $('span', status).textContent = project?.available ? `Editing rules for ${directory}.` : 'Select a project to edit its instructions.';
+    for (const action of ['save', 'undo', 'default']) $(`[data-${action}-instruction="project"]`).disabled = !project?.available;
+  }
+
+  async function selectInstructionProject(directory) {
+    const picker = $('#instructionProjectSelect'), previous = state.instructionProjectDirectory ?? workingDirectory();
+    if (state.instructionMutationPending) { picker.value = previous || ''; return; }
+    if (state.instructionsDirty && !confirm('Discard unsaved instruction edits before choosing another project?')) { picker.value = previous || ''; return; }
+    if (state.instructionsDirty) { populateInstructionEditors(); }
+    const epoch = state.projectInstructionRequest = (state.projectInstructionRequest || 0) + 1;
+    picker.disabled = true; els.projectEditor.disabled = true;
+    for (const action of ['save', 'undo', 'default']) $(`[data-${action}-instruction="project"]`).disabled = true;
+    setInstructionState('Loading', 'saving'); instructionFailure();
+    try {
+      const url = new URL('/workspace/instructions', location.origin);
+      if (directory) url.searchParams.set('directory', directory);
+      const data = directory ? await workspace(url.pathname + url.search) : { project: null };
+      if (epoch !== state.projectInstructionRequest || !els.instructionDialog.open) return;
+      state.instructionProjectDirectory = directory;
+      state.instructionProjectData = data.project || { available: false, content: '' };
+      populateProjectInstructions(state.instructionProjectData);
+      renderInstructionCounts();
+      state.instructionsDirty = false; setInstructionState('All changes saved');
+    } catch (error) {
+      if (epoch === state.projectInstructionRequest) { populateProjectInstructions(state.instructionProjectData || state.instructionData?.project); instructionFailure(error.message); setInstructionState('Could not load project', 'error'); }
+    } finally { if (epoch === state.projectInstructionRequest) picker.disabled = false; }
   }
 
   async function refreshInstructionData(populate = false) {
@@ -2298,6 +2381,7 @@
   }
 
   async function openInstructionStudio(tab = "persona") {
+    if (!els.instructionDialog.open) { state.instructionProjectDirectory = workingDirectory(); state.instructionProjectData = null; }
     if (els.settingsDialog.open) els.settingsDialog.close();
     showInstructionTab(tab);
     instructionFailure();
@@ -2307,33 +2391,50 @@
   }
 
   function closeInstructionStudio() {
+    if (state.instructionMutationPending) { toast('Wait for the instruction change to finish before closing.', 'warn'); return; }
     if (state.instructionsDirty && !confirm("Close without saving your latest instruction edits?")) return;
     state.instructionsDirty = false;
     els.instructionDialog.close();
   }
 
   async function saveInstruction(kind) {
+    if (state.instructionMutationPending) return;
     const editor = instructionKindEditor(kind);
-    if (!editor || (kind === "project" && !state.currentDirectory)) return;
+    const directory = kind === 'project' ? state.instructionProjectDirectory ?? workingDirectory() : workingDirectory();
+    if (!editor || editor.disabled || (kind === "project" && !directory)) return;
+    const picker = $('#instructionProjectSelect'); picker.disabled = true; state.instructionMutationPending = true;
+    if (kind === 'project') editor.readOnly = true;
     setInstructionState("Saving", "saving");
     instructionFailure();
     try {
-      const result = await workspace("/workspace/instructions/save", { method: "POST", body: { kind, content: editor.value, directory: workingDirectory() } });
-      state.instructionData = result.snapshot;
+      const result = await workspace("/workspace/instructions/save", { method: "POST", body: { kind, content: editor.value, directory } });
+      if (kind === 'project') {
+        state.instructionProjectData = result.snapshot.project;
+        if (directory === workingDirectory()) state.instructionData.project = result.snapshot.project;
+      } else state.instructionData = result.snapshot;
       populateInstructionEditors();
       toast(`${kind.replace("agent-", "")} instructions saved and backed up.`);
     } catch (error) { instructionFailure(error.message); toast(`Could not save instructions: ${error.message}`, "error"); }
+    finally { picker.disabled = false; editor.readOnly = false; state.instructionMutationPending = false; }
   }
 
   async function undoInstruction(kind) {
+    if (state.instructionMutationPending) return;
+    const directory = kind === 'project' ? state.instructionProjectDirectory ?? workingDirectory() : workingDirectory();
+    const picker = $('#instructionProjectSelect'); picker.disabled = true; state.instructionMutationPending = true;
+    if (kind === 'project') els.projectEditor.readOnly = true;
     setInstructionState("Restoring", "saving");
     instructionFailure();
     try {
-      const result = await workspace("/workspace/instructions/undo", { method: "POST", body: { kind, directory: workingDirectory() } });
-      state.instructionData = result.snapshot;
+      const result = await workspace("/workspace/instructions/undo", { method: "POST", body: { kind, directory } });
+      if (kind === 'project') {
+        state.instructionProjectData = result.snapshot.project;
+        if (directory === workingDirectory()) state.instructionData.project = result.snapshot.project;
+      } else state.instructionData = result.snapshot;
       populateInstructionEditors();
       toast("Previous instruction version restored.");
     } catch (error) { instructionFailure(error.message); toast(error.message, "warn"); }
+    finally { picker.disabled = false; els.projectEditor.readOnly = false; state.instructionMutationPending = false; }
   }
 
   function newSkill() {
@@ -2441,7 +2542,7 @@
     const data = state.instructionData;
     if (state.selectedAgent === "chat") return "Chat-only mode: respond conversationally using only the prompt and attached content. Do not invoke, request, or claim access to tools, files, commands, browsers, external services, Blender, or system actions. Be clear when an action requires switching to Build or Plan mode.";
     const role = state.selectedAgent.includes("plan") ? "plan" : "build";
-    const sections = ["For complex multi-step work, maintain a concise user-visible checklist using the available todo tool. Mark steps completed only after verification. When available, use Sequential Thinking selectively for difficult decisions or verification; supply brief shareable planning summaries, not private reasoning, secrets or sensitive content. Do not use it for simple questions or to circumvent approvals. Do not fabricate progress."];
+    const sections = ["For complex, multi-step work, maintain a concise user-visible task checklist with the available todo tool. Mark an item in progress when starting it and complete only after actually verifying it; keep the list current as scope changes. When the Sequential Thinking tool is available, use it selectively for difficult decisions, competing approaches, or verification. Its text must be brief, shareable planning summaries (objective, decision, evidence, or next check), not private chain-of-thought, secrets, or sensitive raw content. Do not use it for simple questions or to circumvent approvals. Offer short factual progress updates and clearly distinguish verified results from assumptions. If these tools are unavailable, proceed normally without fabricating events."];
     const roleText = data?.roles?.[role]?.trim();
     if (roleText) sections.push(`Seneschal ${role} role instructions:\n${roleText}`);
     const skills = currentActiveSkills();
@@ -2457,6 +2558,7 @@
     els.sessionTitle.textContent = session.title || "Untitled session";
     els.projectEyebrow.textContent = sessionProject(session) === session.directory ? projectLabel(session.directory).toUpperCase() : `${projectLabel(sessionProject(session))} · tools: ${session.directory}`;
     const status = sessionStatus(session.id);
+    window.dispatchEvent(new CustomEvent('seneschal-progress-context', { detail: { sessionId:session.id, directory:session.directory, status } }));
     els.sessionStatus.className = `status-chip ${status}`;
     $("span", els.sessionStatus).textContent = status;
     const working = status === "busy" || status === "retry";
@@ -2484,8 +2586,8 @@
   function renderTool(part) {
     const status = part.state?.status || "pending";
     const sequential = /^sequential[_-]?thinking(?:[_-]sequential[_-]?thinking)?$/i.test(String(part.tool || ''));
-    const title = sequential ? 'Structured planning step' : part.state?.title || part.tool || "Tool";
-    const output = sequential ? '' : part.state?.output || part.state?.error || "";
+    const title = sequential ? (window.SeneschalActivity?.progress?.stepText(part) || 'Structured planning step') : part.state?.title || part.tool || "Tool";
+    const output = sequential ? "" : part.state?.output || part.state?.error || "";
     const key = part.id || `${part.tool || "tool"}:${title}`;
     const remembered = state.toolDetails?.get(key);
     const toolName = String(part.tool || "tool").toLowerCase();
@@ -2509,6 +2611,7 @@
     const runningTool = parts.find((part) => part.type === "tool" && ["pending", "running"].includes(part.state?.status));
     if (runningTool) {
       if (runningTool.tool === "question") return "Waiting for your answer";
+      if (/^sequential[_-]?thinking(?:[_-]sequential[_-]?thinking)?$/i.test(String(runningTool.tool || ''))) return window.SeneschalActivity?.progress?.stepText(runningTool) || 'Structured planning step';
       const title = runningTool.state?.title || runningTool.tool || "tool";
       return `Using ${String(title).replace(/[_-]+/g, " ")}`;
     }
@@ -2538,6 +2641,7 @@
     if (archived.has(messageID)) { toast("Restore this message before pinning it.", "warn"); return; }
     const active = !pinned.has(messageID);
     if (active) pinned.add(messageID); else pinned.delete(messageID);
+    if (active) { state.railSections.pins = false; storage.set('seneschal-rail-sections-v2', state.railSections); }
     saveMessageIDs(state.pinnedMessages, "seneschal-pinned-messages", pinned);
     renderMessages();
     toast(active ? "Message pinned for this conversation." : "Message unpinned.");
@@ -2795,11 +2899,18 @@
     let scheduled = false;
     const update = () => {
       if (scheduled) return; scheduled = true;
-      requestAnimationFrame(() => { scheduled = false; updateConversationClearance(); });
+      requestAnimationFrame(() => {
+        scheduled = false; updateConversationClearance();
+        // Resizing the draft or a decision changes the history viewport. Keep
+        // its end visible only while the reader is already following the end.
+        if (!state.userScrolledAway && state.currentSessionID && !els.messageScroll.hidden) {
+          els.messageScroll.scrollTo({ top: els.messageScroll.scrollHeight, behavior: 'instant' });
+        }
+      });
     };
     if (window.ResizeObserver) {
       const observer = new ResizeObserver(update);
-      for (const node of [els.form, $('.composer-footer', els.form), $('.composer-topline', els.form)]) if (node) observer.observe(node);
+      for (const node of [els.form, els.messageScroll, $('.composer-footer', els.form), $('.composer-topline', els.form)]) if (node) observer.observe(node);
     }
     window.addEventListener('resize', update); window.visualViewport?.addEventListener('resize', update);
     update();
@@ -2919,8 +3030,10 @@
   }
 
   function renderComposer() {
-    if (workingDirectory()) {
-      const name = document.createElement('bdi'); name.dataset.noI18n = ''; name.textContent = basename(workingDirectory());
+    const session = selectedSession();
+    const project = session ? sessionProject(session) : state.currentDirectory;
+    if (project) {
+      const name = document.createElement('bdi'); name.dataset.noI18n = ''; name.textContent = projectLabel(project);
       els.composerProject.replaceChildren(document.createTextNode('Project: '), name);
     } else els.composerProject.textContent = 'No project selected';
     els.send.disabled = !state.currentDirectory || !state.models.length;
@@ -3104,7 +3217,7 @@
     updateConversationClearance();
   }
 
-  async function submitSessionInput(sessionID, directory, body, onReady = () => {}, route = "prompt_async") {
+  async function submitSessionInput(sessionID, directory, body, onReady = () => {}, route = "prompt_async", externalSignal) {
     if (state.promptSubmissions.has(sessionID)) throw new Error("This conversation is already submitting a request. Wait before sending again.");
     if (Object.values(body.tools || {}).some(value => value !== false)) throw new Error("Tool approvals cannot be granted by a prompt.");
     state.promptSubmissions.add(sessionID);
@@ -3114,12 +3227,16 @@
       // Only network time is bounded. Reading a native confirmation is not a
       // network operation and must not expire the next request's signal.
       const controller = new AbortController();
+      const cancel = () => controller.abort();
+      if (externalSignal?.aborted) throw new DOMException('Cancelled', 'AbortError');
+      externalSignal?.addEventListener('abort', cancel, { once: true });
       const timer = setTimeout(() => controller.abort(), 15000);
       try { return await api(route, { ...input, signal: controller.signal }); }
       catch (error) {
+        if (externalSignal?.aborted) throw new DOMException('Cancelled', 'AbortError');
         if (error.name === "AbortError") throw new Error("The PC did not respond in time. Check this conversation before trying again.");
         throw error;
-      } finally { clearTimeout(timer); }
+      } finally { clearTimeout(timer); externalSignal?.removeEventListener('abort', cancel); }
     }
     try {
       const session = await request(endpoint);
@@ -3158,6 +3275,41 @@
     }
   }
 
+  async function generateExtension({ request, current, target, modelValue, signal, onProgress }) {
+    const model = modelValue ? state.models.find(item => item.value === modelValue) : selectedModel(), directory = state.currentDirectory;
+    if (!model || !directory) throw new Error("Select a project and connect a model before using Creator.");
+    let sessionID, abortSent = false;
+    const abort = () => { if (sessionID && !abortSent) { abortSent = true; void api(`/session/${sessionID}/abort`, { method: "POST", directory }).catch(() => {}); } };
+    signal.addEventListener('abort', abort, { once: true });
+    const expires = Date.now() + 180000;
+    try {
+      const session = await api('/session', { method: 'POST', directory, signal, body: { title: `Creator · ${request.slice(0, 60)}` } });
+      sessionID = session.id;
+      if (signal.aborted) { abort(); throw new DOMException('Cancelled', 'AbortError'); }
+      const panelPrompt = `Create a useful Seneschal panel. Return ONLY valid JSON, no markdown. No tools, scripts, URLs, HTML, files, chat access or downloads. If a request requires unsupported capabilities, return {"unsupported":"a short honest explanation and supported alternative"} instead of inventing a sample. Schema: schemaVersion:1, id:lowercase-slug, name:string(max80), description:string(max500), placement:"left"|"right"|"home"|"chat"|"composer"|"page"|"toolbar", blocks:array(1-8). Every block: id:unique-lowercase-slug, type, label(max80). Supported types: text or notes with text(max4000); checklist with items:string array(max30); timer with minutes:integer1-120 (a user focus countdown, never an AI runtime); calculator (host arithmetic keypad, no extra fields); converter (host length/mass/temperature converter, no extra fields); counter with initial,min,max,step finite numbers; table with columns:string array(1-8),rows:string[][] (max50 rows, all rows match columns); form with fields:array(1-12) each {id,type:"text"|"number"|"checkbox"|"select",label,options?:string[] (select only,max20)}. No other fields. Never claim integration with external apps. Preserve ids when editing; produce the requested functionality, not the default focus sample. User request: ${JSON.stringify(request)}. Existing panel: ${JSON.stringify(current || null)}.`;
+      const prompt = target === 'workspace' ? `Design the whole Seneschal workspace using ONLY a validated settings document. Return JSON only: {schemaVersion:1,id:lowercase-slug,name:string(max80),description:string(max500),blocks:[],workspace:settings}. No scripts, HTML, URLs, files or tools. Settings fields and defaults: ${JSON.stringify(window.SeneschalExtensionSchema.workspaceDefaults)}. Number limits: leftWidth 240-380, rightWidth 260-440, contentWidth 600-1440, radius 4-20. Colors must be #rrggbb. density compact|comfortable|spacious; font atelier|modern; companionOrder mascot-first|pulse-first. leftOrder and rightOrder must each contain every respective default section exactly once. hiddenSections may include rightOrder sections except permissions. Text limits homeTitle80,homeTagline120,homeDescription500. Visibility fields are booleans. Preserve the existing id when editing. User request: ${JSON.stringify(request)}. Existing design: ${JSON.stringify(current || null)}. If a request cannot be represented, return {"unsupported":"an honest explanation"}; do not pretend to change code.` : panelPrompt;
+      onProgress('Creating a separate draft with your selected model. Your main conversation stays open.');
+      await submitSessionInput(sessionID, directory, { agent: 'plan', model: { providerID: model.providerID, modelID: model.id }, tools: { '*': false }, parts: [{ type: 'text', text: prompt }] }, () => { if (signal.aborted) throw new DOMException('Cancelled', 'AbortError'); }, 'prompt_async', signal);
+      while (Date.now() < expires) {
+        await new Promise((resolve, reject) => {
+          const cancel = () => { clearTimeout(timeout); reject(new DOMException('Cancelled', 'AbortError')); };
+          const timeout = setTimeout(() => { signal.removeEventListener('abort', cancel); resolve(); }, 800);
+          if (signal.aborted) cancel(); else signal.addEventListener('abort', cancel, { once: true });
+        });
+        const messages = await api(`/session/${sessionID}/message`, { directory, signal });
+        const answers = messages.filter(message => message.info?.role === 'assistant');
+        const latest = answers.at(-1);
+        if (latest?.info.error) throw new Error('The selected model could not create the draft. Nothing was installed.');
+        if (!latest?.info.time?.completed) continue;
+        const text = (latest.parts || []).filter(part => part.type === 'text').map(part => part.text).join('\n').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+        if (!text) throw new Error('The model returned no extension document. Nothing was installed.');
+        try { const result = JSON.parse(text); if (typeof result.unsupported === 'string') throw Object.assign(new Error(result.unsupported), { unsupported: true }); return result; } catch (error) { if (error.unsupported) throw error; throw new Error('The model did not return a valid extension document. Try a simpler panel description. Nothing was installed.'); }
+      }
+      abort(); throw new Error('Creation timed out. Nothing was installed; you can try again.');
+    } catch (error) { abort(); throw error; }
+    finally { signal.removeEventListener('abort', abort); }
+  }
+
   async function sendPrompt(text, options = {}) {
     if (!options.voice && state.voiceTurn) stopConversationMode(false);
     if (state.mediaRecorder) { toast("Finish the recording under Voice before sending.", "warn"); return; }
@@ -3182,6 +3334,9 @@
     if (!state.attachments.length && /^\/install\b/i.test(clean)) {
       toast("Use /install followed by a GitHub repository, SKILL.md link, or skill-folder link.", "warn");
       return false;
+    }
+    if (!state.attachments.length && /^\/create(?:\s|$)/i.test(clean) && !state.openCodeCommands.some(command => command.name.toLowerCase() === 'create')) {
+      window.SeneschalCreator?.open(els.prompt, clean.replace(/^\/create\s*/i, '')); return true;
     }
     const commandMatch = !state.attachments.length && clean.match(/^\/([^\s]+)(?:\s+([\s\S]*))?$/);
     const engineCommand = commandMatch && state.openCodeCommands.find((item) => item.name.toLowerCase() === commandMatch[1].toLowerCase());
@@ -3233,6 +3388,7 @@
         state.messages.push(optimistic);
         state.userScrolledAway = false;
         state.statuses[session.id] = { type: "busy" };
+        window.dispatchEvent(new CustomEvent('seneschal-progress-turn-start', { detail: session.id }));
         els.prompt.value = "";
         state.attachments = [];
         renderAttachments(); renderHeader(); renderMessages(true);
@@ -3615,7 +3771,11 @@
       try { payload = JSON.parse(event.data); } catch { return; }
       if (/^(session\.|message\.|permission\.)/.test(payload.type || "")) state.streamRevision = (state.streamRevision || 0) + 1;
       recordOpenCodeEvent(payload);
-      agenttrailFeed?.record(payload);if(agenttrailFeed)queueMicrotask(()=>void agenttrailFeed.snapshot());
+      deskFeed?.record(payload);
+      // A background browser may clamp interval timers. The existing SSE
+      // heartbeat/progress messages also refresh the bounded summary, without
+      // opening another stream or touching model/provider APIs.
+      if(deskFeed)queueMicrotask(()=>void deskFeed.snapshot());
       window.dispatchEvent(new CustomEvent('seneschal-activity', { detail: payload }));
       log(payload.type || "event", payload.properties?.sessionID || payload.id || "");
       const properties = payload.properties || {};
@@ -4394,13 +4554,13 @@
 
   async function openApprovalSettings() {
     if (els.settingsDialog.open) els.settingsDialog.close();
-    $("#approvalPolicyError").hidden = true;
+    const error=$("#approvalPolicyError"),save=$("#approvalSaveButton"),readOnly=document.body.classList.contains('remote-client');error.hidden=true;save.disabled=true;save.hidden=readOnly;$("#approvalRemoteNote").hidden=!readOnly;for(const input of els.approvalDialog.querySelectorAll('[name=approvalProfile]'))input.disabled=true;els.approvalDialog.setAttribute('aria-busy','true');
     try {
-      const current = await workspace("/workspace/approval-policy");
-      const choice = $(`input[name="approvalProfile"][value="${current.profile}"]`);
-      if (choice) choice.checked = true;
-    } catch { /* Recommended remains selected if the policy cannot be read. */ }
-    els.approvalDialog.showModal();
+      const current=await workspace("/workspace/approval-policy"),choice=$(`input[name="approvalProfile"][value="${current.profile}"]`);
+      if(!choice)throw Error('The saved access level was not recognized.');choice.checked=true;save.disabled=readOnly;for(const input of els.approvalDialog.querySelectorAll('[name=approvalProfile]'))input.disabled=readOnly;$("#approvalRetryButton").hidden=true;
+    } catch {error.textContent='Could not read your current access level. Nothing changed. Check the PC connection and try again.';error.hidden=false;$("#approvalRetryButton").hidden=false;}
+    finally {els.approvalDialog.setAttribute('aria-busy','false');}
+    if(!els.approvalDialog.open)els.approvalDialog.showModal();
   }
 
   async function saveApprovalSettings(event) {
@@ -4662,6 +4822,7 @@
     $("#settingsCommandsButton").addEventListener("click", () => { els.settingsDialog.close(); openCommands(); });
     $("#settingsArchivesButton").addEventListener("click", openArchiveManager);
     $("#openApprovalButton").addEventListener("click", openApprovalSettings);
+    $("#approvalRetryButton").addEventListener("click", openApprovalSettings);
     $("#composerMinimizeButton").addEventListener("click", () => {
       const minimized = els.form.classList.toggle("minimized");
       $("#composerMinimizeButton").textContent = minimized ? "⌃" : "⌄";
@@ -4790,6 +4951,8 @@
     $("#closeProtocolButton").addEventListener("click", () => els.protocolDialog.close());
     $("#closeInstructionsButton").addEventListener("click", closeInstructionStudio);
     $$('[data-instruction-tab]').forEach((button) => button.addEventListener("click", () => showInstructionTab(button.dataset.instructionTab)));
+    $('#instructionProjectSelect').addEventListener('change', event => selectInstructionProject(event.target.value));
+    els.instructionDialog.addEventListener('close', () => { state.projectInstructionRequest = (state.projectInstructionRequest || 0) + 1; $('#instructionProjectSelect').disabled = false; });
     $$('[data-save-instruction]').forEach((button) => button.addEventListener("click", () => saveInstruction(button.dataset.saveInstruction)));
     $$('[data-undo-instruction]').forEach((button) => button.addEventListener("click", () => undoInstruction(button.dataset.undoInstruction)));
     $$('[data-default-instruction]').forEach((button) => button.addEventListener("click", () => {
@@ -4845,6 +5008,7 @@
     state.permissionTimer = setInterval(pollPermissions, 1200);
   }
 
+  window.SeneschalCreator?.configure({ generate: generateExtension, models: () => state.models, currentModel: selectedModel, revealPanels(side = 'right') { if (side === 'left') { state.leftPanelCollapsed = false; storage.set('atelier-left-panel-collapsed', false); if (innerWidth <= 680) $('.sidebar').classList.add('open'); } else { state.rightPanelCollapsed = false; storage.set('atelier-right-panel-collapsed', false); if (innerWidth <= 1120) els.inspector.classList.add('open'); } syncPanelState(); } });
   init();
 })();
 
@@ -4855,6 +5019,7 @@
   const groups = [
     ['homeButton', 'Return to the workspace home. On a small screen, open or close the projects sidebar.'],
     ['interfaceLanguage', 'Choose English or Persian for buttons, settings and help on this browser. This does not translate conversations or change voice and model settings.'],
+    ['instructionProjectSelect', 'Choose the project whose rules you want to edit. This does not move or switch the current conversation. Saving rules is available on the host PC.'],
     ['modelPickerButton modelSelect', 'Choose the AI model for your next message. Availability and charges depend on its provider.'],
     ['modelSearchInput', 'Find a model by typing part of its name or provider. This search does not send a message.'],
     ['commandButton commandInput', 'Find conversations, models and workspace actions in one place. Use Ctrl K to open this search.'],
@@ -4991,7 +5156,7 @@
     ['aresRetry', 'Try loading the local mascot again. This does not resend your message or switch voice services.'],
     ['aresMotion', 'Pause or resume mascot animation. This does not mute speech or stop the AI task.'],
     ['aresLayoutButton', 'Adjust mascot position, size and camera angle, or dock it in the sidebar.'],
-    ['aresResize', 'Drag to resize the floating mascot. On narrow cards, use Layout → Larger or Smaller instead.'],
+    ['aresResize', 'Drag to resize the floating mascot, or click for Larger and Smaller options. Arrow keys also resize it.'],
     ['aresCameraHome aresCameraReset', 'Return the camera to the front of the character without moving the mascot card.'],
     ['aresDock', 'Place the mascot in the sidebar so it has its own space above the other sections.'],
     ['aresReset', 'Restore the mascot card’s default position and size. This does not reset your conversation.'],
@@ -5102,6 +5267,7 @@
   ];
   function describe(node) {
     if (!node?.matches) return '';
+    if(node.closest('[data-inline-help]'))return node.querySelector?.('small')?.textContent || node.getAttribute('aria-label') || 'Close this menu.';
     if (node.matches('label')) { const input = node.control || node.querySelector('input,select,textarea'); return input ? describe(input) : ''; }
     let copy = catalog[node.id] || '';
     if (!copy) for (const [selector, value] of rules) if (node.matches(selector)) { copy = typeof value === 'function' ? value(node) : value; break; }
@@ -5149,7 +5315,7 @@
     let current = null, timer = 0, focusTimer = 0, closeTimer = 0, frame = 0, press = null, blocked = null, mode = '', disposed = false, pointerFocus = false, focusRecovery = null;
     const cleanup = [];
     const on = (target, type, fn, options) => { target.addEventListener(type, fn, options); cleanup.push(() => target.removeEventListener(type, fn, options)); };
-    const target = event => { const node = event.target?.closest?.(selector); return node && !bubble.contains(node) && describe(node) ? node : null; };
+    const target = event => { const node = event.target?.closest?.(selector); return node && !node.closest('[data-inline-help]') && !bubble.contains(node) && describe(node) ? node : null; };
     function unlink() {
       if (!current) return;
       const ids = (current.getAttribute('aria-describedby') || '').split(/\s+/).filter(id => id && id !== bubble.id);
@@ -5161,7 +5327,7 @@
       if (bubble.matches(':popover-open')) bubble.hidePopover(); bubble.hidden = true;
     }
     function show(node, nextMode) {
-      if (disposed || !node?.isConnected || !node.getClientRects().length) return;
+      if (disposed || !node?.isConnected || node.closest('[data-inline-help]') || !node.getClientRects().length) return;
       hide(); current = node; mode = nextMode;
       const copy = describe(node); if (!copy) { hide(); return; }
       if (node.hasAttribute('title')) { nativeTitles.set(node, node.getAttribute('title')); node.removeAttribute('title'); }
@@ -5272,6 +5438,7 @@
     observer.observe(doc.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['hidden', 'open', 'class', 'disabled', 'aria-pressed', 'aria-label', 'title'] });
     const dispose = () => { if (disposed) return; disposed = true; hide(); cancelPress(); observer.disconnect(); cleanup.forEach(fn => fn()); bubble.remove(); delete doc.documentElement.dataset.featureHelpReady; };
     on(root, 'pagehide', event => { if (!event.persisted) dispose(); });
+    root.SeneschalFeatureHelp.hide = hide;
     return { hide, dispose, describe, tooltip: bubble };
   }
   root.SeneschalFeatureHelp = { catalog, sections, rules, describe, install };
@@ -5822,6 +5989,7 @@ No waiting approvals|هیچ درخواست اجازه‌ای منتظر نیست
     compactPulse: 'فعالیت اخیر فضای کار را ببینید. این بخش اعتبار باقی‌مانده یا هزینه را نشان نمی‌دهد.',
     homeButton: 'به صفحهٔ اصلی فضای کار برگردید. در صفحهٔ کوچک، نوار کناری پروژه‌ها را باز یا بسته کنید.',
     interfaceLanguage: 'زبان دکمه‌ها، تنظیمات و راهنما را در این مرورگر انتخاب کنید. گفت‌وگوها ترجمه نمی‌شوند و مدل یا صدا تغییر نمی‌کند.',
+    instructionProjectSelect: 'پروژه‌ای را انتخاب کنید که می‌خواهید قوانینش را ویرایش کنید. پروژهٔ گفت‌وگوی جاری تغییر نمی‌کند. ذخیرهٔ قوانین از رایانهٔ میزبان انجام می‌شود.',
     modelPickerButton: 'مدل هوش مصنوعی درخواست بعدی را انتخاب کنید. دسترسی، سهمیه و هزینه به ارائه‌دهندهٔ آن بستگی دارد.',
     modelSearchInput: 'با نوشتن بخشی از نام مدل یا ارائه‌دهنده آن را پیدا کنید. این جست‌وجو پیام ارسال نمی‌کند.',
     commandButton: 'گفت‌وگوها، مدل‌ها و کارهای فضای کار را یک‌جا پیدا کنید. میان‌بر باز کردن آن Ctrl K است.',
@@ -5952,7 +6120,7 @@ No waiting approvals|هیچ درخواست اجازه‌ای منتظر نیست
     aresRetry: 'بارگذاری شخصیت محلی را دوباره امتحان کنید. پیام دوباره ارسال یا سرویس صدا عوض نمی‌شود.',
     aresMotion: 'حرکت شخصیت را متوقف یا ادامه دهید. صدا و کار هوش مصنوعی متوقف نمی‌شوند.',
     aresLayoutButton: 'جای کارت، اندازه و زاویهٔ دوربین را تنظیم کنید یا آن را در نوار کناری قرار دهید.',
-    aresResize: 'برای تغییر اندازه، کارت شناور را بکشید. در کارت باریک از «چیدمان ← بزرگ‌تر یا کوچک‌تر» استفاده کنید.',
+    aresResize: 'برای تغییر اندازه، دستگیره را بکشید یا برای گزینه‌های بزرگ‌تر و کوچک‌تر کلیک کنید. کلیدهای جهت‌دار هم اندازه را تغییر می‌دهند.',
     aresCameraHome: 'دوربین را روبه‌روی شخصیت برگردانید، بدون جابه‌جایی کارت.',
     aresDock: 'شخصیت را در جای مخصوص بالای بخش‌های دیگر نوار کناری قرار دهید.',
     aresReset: 'جای کارت و اندازهٔ آن را به پیش‌فرض برگردانید. گفت‌وگو بازنشانی نمی‌شود.',
@@ -6218,6 +6386,8 @@ Resume Seneschal motion|ادامهٔ حرکت Seneschal
 Companion audio controls|کنترل صدای شخصیت
 Reset Seneschal camera to front view|بازگردانی دوربین به نمای روبه‌رو
 Resize Seneschal; drag or use arrow keys|تغییر اندازهٔ Seneschal؛ بکشید یا کلید جهت بزنید
+Resize Seneschal; drag, use arrow keys, or click for size options|تغییر اندازهٔ سنشال؛ بکشید، از کلیدهای جهت استفاده کنید یا برای گزینه‌های اندازه کلیک کنید
+Drag to resize, or click for size options|برای تغییر اندازه بکشید یا برای گزینه‌های اندازه کلیک کنید
 Drag to resize; arrow keys also resize|برای تغییر اندازه بکشید؛ کلیدهای جهت هم کار می‌کنند
 Seneschal position, size and camera|جای کارت، اندازه و دوربین Seneschal
 Move Seneschal left|جابه‌جایی Seneschal به چپ
@@ -6626,6 +6796,13 @@ Live activity|فعالیت زنده
 Per request|در هر درخواست
 Global|سراسری
 The same paired browser can return for 12 hours without another code, unless disconnected, revoked or its cookie is cleared. Restarting the gateway alone does not revoke it.|همین مرورگر متصل تا ۱۲ ساعت بدون کد تازه برمی‌گردد، مگر اینکه اتصال قطع، دسترسی باطل یا کوکی پاک شود. راه‌اندازی دوبارهٔ درگاه به‌تنهایی دسترسی را باطل نمی‌کند.
+Choose Remember this browser on your phone for 30 days, or uncheck it for 12 hours. Use the same normal browser tab. Closing the tab keeps pairing; Sign out, Stop phone access, revoking access or clearing cookies removes it. Restarting the gateway alone keeps pairing.|در گوشی گزینهٔ به‌خاطر سپردن مرورگر را برای ۳۰ روز انتخاب کنید؛ با برداشتن آن دسترسی ۱۲ ساعت است. از همان مرورگر در حالت عادی استفاده کنید. بستن زبانه اتصال ذخیره‌شده را حفظ می‌کند؛ خروج، توقف دسترسی گوشی، لغو دسترسی یا پاک کردن کوکی‌ها آن را حذف می‌کند. راه‌اندازی دوبارهٔ درگاه به‌تنهایی اتصال ذخیره‌شده را حفظ می‌کند.
+Project to edit|پروژه برای ویرایش
+Select a project…|یک پروژه انتخاب کنید…
+Choose any project already added to Seneschal. This changes only the rules you are editing; your current conversation stays in its project. Add new folders from Projects.|یکی از پروژه‌های افزوده‌شده به سنشال را انتخاب کنید. فقط قوانینِ در حال ویرایش تغییر می‌کند؛ گفت‌وگوی جاری در پروژهٔ خودش می‌ماند. پوشه‌های جدید را از بخش پروژه‌ها اضافه کنید.
+Sign out|خروج
+Night theme|پوستهٔ شب
+Wait for the instruction change to finish before closing.|پیش از بستن، صبر کنید تا تغییر دستورالعمل پایان یابد.
 `);
   register(`
 Minimal|بسیار کم
@@ -6824,6 +7001,210 @@ History is available|تاریخچه در دسترس است
 Use Overview, Sessions or Usage to explore the PC history index.|برای بررسی تاریخچهٔ رایانه، از نمای کلی، گفت‌وگوها یا مصرف استفاده کنید.
 Startup preferences and service controls are managed on your PC. Your private connection does not expose the history service publicly.|تنظیم اجرای خودکار و کنترل سرویس روی رایانه مدیریت می‌شود. اتصال خصوصی شما سرویس تاریخچه را عمومی نمی‌کند.
 `);
+  register(`
+Workspace|فضای کار
+Workspace menu|منوی فضای کار
+Open Workspace menu|باز کردن منوی فضای کار
+Close Workspace menu|بستن منوی فضای کار
+Workspace: add features, manage features, or review access levels|فضای کار: ابزارها را اضافه یا مدیریت کنید و سطح دسترسی را بررسی کنید
+Available here while you work. Your chat stays open.|این گزینه‌ها حین کار در دسترس‌اند و گفت‌وگویتان باز می‌ماند.
+Customize and control your workspace|شخصی‌سازی و مدیریت فضای کار
+Add a feature|افزودن ابزار
+Describe it or try a template|ابزار دلخواهتان را شرح دهید یا یک الگو را امتحان کنید
+Manage features|مدیریت ابزارها
+Your tools and saved designs|ابزارها و طرح‌های ذخیره‌شدهٔ شما
+No features yet · try a template|هنوز ابزاری اضافه نشده است · یک الگو را امتحان کنید
+Open, edit, hide or delete your tools|ابزارهایتان را باز، ویرایش، پنهان یا حذف کنید
+Manage access|مدیریت دسترسی
+Approvals & access levels|تأییدها و سطح دسترسی
+Approvals and access levels|تأییدها و سطح دسترسی
+Help & guides|راهنماها
+Help and guides|راهنماها
+A plain-language guide to Seneschal|راهنمای سادهٔ Seneschal
+Short answers while you work|پاسخ‌های کوتاه هنگام کار
+Build a feature from a description or start with a ready-to-use template.|ابزار دلخواهتان را شرح دهید یا از یک الگوی آماده شروع کنید.
+Find, open, edit, hide or delete features you have added.|ابزارهایی را که اضافه کرده‌اید پیدا کنید، باز کنید، ویرایش کنید، پنهان کنید یا حذف کنید.
+Choose when tools must ask for approval and review the access level.|مشخص کنید ابزارها چه زمانی باید اجازه بگیرند و سطح دسترسی را بررسی کنید.
+SENESCHAL FIELD GUIDE|راهنمای کاربردی Seneschal
+Make it yours.|فضای کارتان را به سلیقهٔ خودتان درآورید
+Short, practical answers. No model calls.|پاسخ‌های کوتاه و کاربردی، بدون درخواست از مدل.
+Find a feature|جست‌وجوی قابلیت
+Try timers, voice or permissions…|مثلاً زمان‌سنج، صدا یا مجوزها…
+Guide topics|موضوعات راهنما
+Panel sizes|اندازهٔ نوارهای کناری
+Resize either sidebar, or restore its usual width.|اندازهٔ هر نوار کناری را تغییر دهید یا عرض معمول آن را برگردانید.
+Reset panel sizes|بازنشانی اندازهٔ نوارها
+Left sidebar|نوار کناری چپ
+Right sidebar|نوار کناری راست
+Resize left sidebar|تغییر اندازهٔ نوار کناری چپ
+Resize right sidebar|تغییر اندازهٔ نوار کناری راست
+Drag to resize. Arrow keys resize; Home or double-click resets.|برای تغییر اندازه، لبه را بکشید یا از کلیدهای جهت استفاده کنید. با کلید Home یا دوبار کلیک، اندازه را بازنشانی کنید.
+Drag a sidebar’s inner edge or use these sliders. Your choice is saved on this device and adapts to smaller screens.|لبهٔ داخلی نوار کناری را بکشید یا از لغزنده‌ها استفاده کنید. اندازه‌ها روی همین دستگاه ذخیره می‌شوند و با صفحه‌های کوچک‌تر سازگارند.
+On an edge handle, use ← / → to resize, Shift for a bigger step, Home to reset, or Escape to cancel a drag.|روی دستگیرهٔ لبه، با کلیدهای جهت اندازه را تغییر دهید. Shift گام را بزرگ‌تر می‌کند، Home اندازه را بازنشانی می‌کند و Esc کشیدن را لغو می‌کند.
+Saved on this device.|روی همین دستگاه ذخیره شد.
+Applied for now. This browser could not save the sizes.|اندازه‌ها فعلاً اعمال شدند. مرورگر نتوانست آن‌ها را ذخیره کند.
+Done|تمام
+Creator|سازنده
+Features & layout|ابزارها و چیدمان
+Add a feature or customize your workspace layout.|ابزار تازه بسازید یا چیدمان فضای کارتان را تنظیم کنید.
+Add a feature or design your workspace. Preview changes, then save the version you want.|ابزار تازه بسازید یا فضای کارتان را طراحی کنید. پیش‌نمایش را ببینید و نسخهٔ دلخواهتان را ذخیره کنید.
+How it works|روش کار
+Changes here apply to this workspace and your paired devices. Preview first, then install the version you want.|تغییرات در این فضای کار و دستگاه‌های جفت‌شده اعمال می‌شوند. ابتدا پیش‌نمایش را ببینید، سپس نسخهٔ دلخواهتان را نصب کنید.
+Creator workflow|مراحل ساخت ابزار
+Describe or choose a template|توضیح دهید یا الگویی انتخاب کنید
+Try the actual preview|پیش‌نمایش را امتحان کنید
+Install when it feels right|اگر نتیجه را پسندیدید، نصب کنید
+What to customize|بخش موردنظر برای شخصی‌سازی
+Design workspace|طراحی فضای کار
+Find a model|جست‌وجوی مدل
+Search model or provider…|جست‌وجوی نام مدل یا ارائه‌دهنده…
+Clear search|پاک کردن جست‌وجو
+Creator model|مدل سازنده
+Use current chat model|استفاده از مدل گفت‌وگوی فعلی
+Choose a model just for Creator. Your chat model stays unchanged.|برای سازنده مدل جداگانه‌ای انتخاب کنید. مدل گفت‌وگو همان مدل فعلی می‌ماند.
+Saved model unavailable · choose another|مدل ذخیره‌شده در دسترس نیست · مدل دیگری انتخاب کنید
+No matching models. Clear the search or keep your selected model.|مدلی پیدا نشد. جست‌وجو را پاک کنید یا مدل انتخاب‌شده را نگه دارید.
+Used only by Creator. Your chat model stays unchanged. Its provider’s normal limits and charges apply.|این مدل فقط در سازنده به کار می‌رود. مدل گفت‌وگو تغییر نمی‌کند. محدودیت‌ها و هزینه‌های معمول ارائه‌دهنده اعمال می‌شوند.
+Follows your chat model when you start generation. You can choose a separate model here.|در زمان شروع ساخت، از مدل گفت‌وگو استفاده می‌شود. اینجا می‌توانید مدل جداگانه‌ای انتخاب کنید.
+New panel|پنل جدید
+New feature|ابزار جدید
+New design|طرح جدید
+New workspace design|طرح جدید فضای کار
+Describe your panel|پنل دلخواهتان را شرح دهید
+Describe your feature|ابزار دلخواهتان را شرح دهید
+Describe your whole workspace|فضای کار دلخواهتان را شرح دهید
+A calculator with unit conversion in my left sidebar…|مثلاً یک ماشین‌حساب و مبدل واحد در نوار کناری چپ…
+Build calculators, unit converters, notes, checklists, focus timers, counters, forms, tables and text panels. Only your description and panel document are sent to the chosen model.|ماشین‌حساب، مبدل واحد، یادداشت، چک‌لیست، زمان‌سنج تمرکز، شمارنده، فرم، جدول یا پنل متنی بسازید. فقط توضیحتان و سند پنل به مدل انتخاب‌شده فرستاده می‌شوند.
+Build calculators, converters, notes, checklists, timers, counters, forms and tables. Place them on the home screen, above chat or input, in either sidebar, or as full workspace pages.|ماشین‌حساب، مبدل، یادداشت، چک‌لیست، زمان‌سنج، شمارنده، فرم و جدول بسازید. آن‌ها را در صفحهٔ اصلی، بالای پیام‌ها یا کادر نوشتن، در هر یک از نوارهای کناری یا در صفحه‌ای مستقل قرار دهید.
+Design the home screen, navigation order, sidebar sizes, content width, colors, typography and section visibility. Use the controls below or ask your selected model.|صفحهٔ اصلی، ترتیب بخش‌ها، اندازهٔ نوارهای کناری، عرض محتوا، رنگ‌ها، قلم‌ها و بخش‌های قابل‌نمایش را تنظیم کنید. از گزینه‌های زیر استفاده کنید یا خواسته‌تان را برای مدل انتخاب‌شده بنویسید.
+Install in|محل نصب
+Home screen|صفحهٔ اصلی
+Above messages|بالای پیام‌ها
+Above input|بالای کادر نوشتن
+Full workspace page|صفحهٔ مستقل در فضای کار
+Workspace page|صفحهٔ فضای کار
+Workspace navigation|منوی پیمایش فضای کار
+Create preview|ساخت پیش‌نمایش
+Cancel generation|لغو ساخت
+Start without a model|شروع بدون مدل
+Notes & Focus|یادداشت و تمرکز
+Calculator & Conversion|ماشین‌حساب و تبدیل واحد
+Daily Tracker|پیگیری روزانه
+Reference Board|تابلوی منابع
+Try template|امتحان الگو
+Arrange the whole workspace. Preview on screen before saving. Ctrl+Shift+0 resets the layout; ?layout=default opens the default layout for recovery.|چیدمان کل فضای کار را تنظیم کنید و پیش از ذخیره، پیش‌نمایش را ببینید. با Ctrl+Shift+0 چیدمان بازنشانی می‌شود. برای بازیابی، پارامتر ‎?layout=default‎ چیدمان پیش‌فرض را باز می‌کند.
+Starting layout|چیدمان آغازین
+Balanced|متعادل
+Focus|تمرکز
+Studio|کارگاه
+Space & style|فضا و ظاهر
+Left sidebar width|عرض نوار کناری چپ
+Right sidebar width|عرض نوار کناری راست
+Content width|عرض محتوا
+Spacing|فاصله‌گذاری
+Comfortable|راحت
+Spacious|جادار
+Compact|فشرده
+Typography|قلم‌ها
+Atelier · serif headings|کارگاهی · عنوان‌ها با قلم سریف
+Modern · sans headings|مدرن · عنوان‌ها با قلم بدون سریف
+Corner softness|گردی گوشه‌ها
+Accent|رنگ تأکیدی
+Night base|رنگ پایهٔ حالت شب
+Day base|رنگ پایهٔ حالت روز
+Title (blank follows Day/Night)|عنوان (خالی باشد، از حالت روز یا شب پیروی می‌کند)
+Welcome line|پیام خوشامدگویی
+Introduction|متن معرفی
+Sections & visibility|بخش‌ها و نمایش آن‌ها
+Header search|جست‌وجو در نوار بالا
+Home shortcuts|میان‌برهای صفحهٔ اصلی
+Paid API guard summary|خلاصهٔ کنترل هزینهٔ API
+Approvals, Send, Stop and recovery controls remain reachable.|دکمه‌های تأیید، ارسال، توقف و بازیابی همچنان در دسترس‌اند.
+Section order|ترتیب بخش‌ها
+Right sidebar tools|ابزارهای نوار کناری راست
+Companion and pulse|همراه و وضعیت فضای کار
+Mascot, then pulse|ابتدا همراه، سپس وضعیت فضای کار
+Pulse, then mascot|ابتدا وضعیت فضای کار، سپس همراه
+Review workspace design|بررسی طرح فضای کار
+Use default settings|استفاده از تنظیمات پیش‌فرض
+Workspace design|طرح فضای کار
+Preview workspace design|پیش‌نمایش طرح فضای کار
+Save workspace design|ذخیرهٔ طرح فضای کار
+Your workspace pages|صفحه‌های فضای کار شما
+Your workspace page|صفحهٔ فضای کار شما
+Back to chat|بازگشت به گفت‌وگو
+Trying a workspace design · not saved yet|در حال امتحان طرح فضای کار · هنوز ذخیره نشده است
+Save design|ذخیرهٔ طرح
+Undo preview|بازگشت از پیش‌نمایش
+Try design on screen|امتحان طرح در فضای کار
+Home screen, color materials, typography, section visibility and navigation order are included.|طرح شامل صفحهٔ اصلی، رنگ‌ها، قلم‌ها، بخش‌های قابل‌نمایش و ترتیب پیمایش است.
+Advanced: panel document|پیشرفته: سند پنل
+Extension document|سند افزونه
+Validate preview|بررسی پیش‌نمایش
+Install this version|نصب این نسخه
+Update this feature|به‌روزرسانی این ابزار
+Preview|پیش‌نمایش
+Choose a template for an instant preview, or describe your own panel. Nothing is installed until you choose Install.|برای پیش‌نمایش فوری یک الگو انتخاب کنید یا پنل دلخواهتان را شرح دهید. نصب با انتخاب دکمهٔ نصب آغاز می‌شود.
+Local panel data only. Extensions cannot read chats, files, provider keys or the microphone. External integrations, arbitrary app changes and executable plugins are not supported. The capability list above shows what you can build.|افزونه‌ها فقط به داده‌های محلی پنل خودشان دسترسی دارند. دسترسی به گفت‌وگوها، فایل‌ها، کلیدهای ارائه‌دهندگان و میکروفون، یا استفاده از اتصال‌های خارجی، تغییر دلخواه برنامه و اجرای افزونه‌های کدنویسی‌شده پشتیبانی نمی‌شود. موارد قابل‌ساخت در فهرست بالا آمده‌اند.
+Your features & designs|ابزارها و طرح‌های شما
+Refresh list|تازه‌سازی فهرست
+Find an installed feature|جست‌وجوی ابزار نصب‌شده
+Search by name or location…|جست‌وجو با نام یا محل…
+Open to use it. Edit to change it. Hide keeps its saved data; Delete removes it.|برای استفاده، ابزار را باز کنید و برای تغییر، آن را ویرایش کنید. پنهان‌کردن داده‌های ابزار را نگه می‌دارد و حذف، آن‌ها را پاک می‌کند.
+Panels are saved on this PC and shared with your paired devices. Keep up to five versions; restore a version from the list above.|پنل‌ها روی این رایانه ذخیره می‌شوند و روی دستگاه‌های جفت‌شده در دسترس‌اند. تا پنج نسخه نگه داشته می‌شود و می‌توانید نسخه‌ای را از فهرست بالا بازیابی کنید.
+Your panels|پنل‌های شما
+Your panel|پنل شما
+Your extension panel|پنل افزونهٔ شما
+No features yet. Try a template or describe what you want to add.|هنوز ابزاری ندارید. الگویی امتحان کنید یا ابزار دلخواهتان را شرح دهید.
+No matching features. Clear the search to see all.|ابزاری پیدا نشد. جست‌وجو را پاک کنید تا همهٔ ابزارها را ببینید.
+Edit feature|ویرایش ابزار
+Delete feature|حذف ابزار
+Delete feature?|ابزار حذف شود؟
+Delete design|حذف طرح
+Delete workspace design?|طرح فضای کار حذف شود؟
+This removes the feature, its saved inputs and version history. Your chats, files and other features stay intact. To keep its data, choose Cancel and use Hide instead.|با حذف ابزار، داده‌های ذخیره‌شده و تاریخچهٔ نسخه‌های آن هم پاک می‌شوند. گفت‌وگوها، فایل‌ها و ابزارهای دیگر محفوظ می‌مانند. برای حفظ داده‌ها، انصراف دهید و ابزار را پنهان کنید.
+This removes the saved design and its version history. If it is active, the standard workspace returns. Other features, chats and files stay intact.|این طرح و تاریخچهٔ نسخه‌هایش حذف می‌شوند. اگر طرح فعال باشد، فضای کار به چیدمان استاندارد برمی‌گردد. ابزارها، گفت‌وگوها و فایل‌های دیگر محفوظ می‌مانند.
+Hide|پنهان کردن
+Show|نمایش
+Hidden|پنهان
+Ready to install|آمادهٔ نصب
+Creating…|در حال ساخت…
+Validate the document to see exactly what will be installed.|برای مشاهدهٔ دقیق چیزی که نصب خواهد شد، سند را بررسی کنید.
+Unsaved changes|تغییرات ذخیره‌نشده
+Saved|ذخیره شد
+Finished|پایان یافت
+Restore version|بازیابی نسخه
+Restore this checked version? Compatible saved inputs are kept.|این نسخهٔ بررسی‌شده بازیابی شود؟ داده‌های سازگار باقی می‌مانند.
+Preview only · nothing saved to your panels.|فقط پیش‌نمایش · چیزی در پنل‌هایتان ذخیره نشد.
+Preview only · nothing saved.|فقط پیش‌نمایش · چیزی ذخیره نشد.
+Choose 1–120 minutes.|مدتی بین ۱ تا ۱۲۰ دقیقه انتخاب کنید.
+A personal countdown for your focus time. It does not control AI work; generation stops as soon as it finishes.|این شمارش معکوس برای زمان تمرکز شماست. کار مدل به‌محض آماده شدن نتیجه پایان می‌یابد.
+Change the duration while stopped. No alarm is guaranteed when the app is closed.|وقتی زمان‌سنج متوقف است، مدت را تغییر دهید. برای دریافت هشدار برنامه را باز نگه دارید.
+Focus time complete.|زمان تمرکز تمام شد.
+Enter a number.|عددی وارد کنید.
+Clear expression|پاک کردن عبارت
+Delete last character|حذف آخرین نویسه
+Calculate|محاسبه
+Remainder|باقی‌مانده
+Saved locally to this panel. Does not submit to another service.|داده‌ها در همین پنل روی دستگاه ذخیره می‌شوند.
+Draft created. Validate the preview before installing.|پیش‌نویس ساخته شد. پیش از نصب، پیش‌نمایش را بررسی کنید.
+Generation cancelled. Nothing was installed.|ساخت لغو شد. چیزی نصب نشد.
+Describe the panel you want first.|ابتدا پنل دلخواهتان را شرح دهید.
+Creator is waiting for the workspace to connect.|سازنده منتظر اتصال به فضای کار است.
+Your draft is kept. Preview it before installing.|پیش‌نویس محفوظ است. پیش از نصب، پیش‌نمایش را ببینید.
+Your draft is kept. Continue it, or choose New feature to start again.|پیش‌نویس محفوظ است. آن را ادامه دهید یا با «ابزار جدید» از نو شروع کنید.
+Describe a new panel, or choose a template. Existing panels stay as they are.|پنل تازه‌ای شرح دهید یا یک الگو انتخاب کنید. پنل‌های فعلی محفوظ می‌مانند.
+Your request changed. Create a fresh preview before installing.|درخواستتان تغییر کرده است. پیش از نصب، پیش‌نمایش تازه‌ای بسازید.
+Describe the changes you want, or adjust the controls. Preview before updating.|تغییرهای دلخواهتان را شرح دهید یا گزینه‌ها را تنظیم کنید. پیش از به‌روزرسانی، پیش‌نمایش را ببینید.
+Finish or cancel the current operation first.|ابتدا عملیات جاری را تمام یا لغو کنید.
+The draft changed. Validate it again before installing.|پیش‌نویس تغییر کرده است. پیش از نصب، دوباره آن را بررسی کنید.
+Installed and active. Your workspace has been updated.|نصب و فعال شد. فضای کارتان به‌روز شد.
+Deleted. Your other features and chats are unchanged.|حذف شد. ابزارها و گفت‌وگوهای دیگر محفوظ‌اند.
+Could not delete. Refresh the list and try again.|حذف انجام نشد. فهرست را تازه کنید و دوباره امتحان کنید.
+The PC did not respond in time. Your draft is kept. Refresh the list to check whether the last save reached it before retrying.|رایانه به‌موقع پاسخ نداد. پیش‌نویس محفوظ است. پیش از تلاش دوباره، فهرست را تازه کنید تا ببینید آخرین تغییر ذخیره شده است یا نه.
+Creator could not connect to the PC.|سازنده نتوانست به رایانه متصل شود.
+Restart Seneschal when tasks finish, then reload to load Creator.|پس از پایان کارها، Seneschal را دوباره اجرا کنید و صفحه را تازه کنید تا سازنده بارگیری شود.
+`);
   /* END LANGUAGE COPY */
   const normalize = value => String(value ?? '').replace(/\s+/g, ' ').trim();
   const languages = Object.freeze({ en: { label: 'English', dir: 'ltr', locale: 'en-US' }, fa: { label: 'فارسی', dir: 'rtl', locale: 'fa-IR-u-ca-gregory' } });
@@ -6837,6 +7218,15 @@ Startup preferences and service controls are managed on your PC. Your private co
     [/^Planning step (\d+)(?: of (\d+) \(estimated\))?(.*)$/, (step,total,tail) => `گام برنامه‌ریزی ${number(Number(step))}${total ? ' از ' + number(Number(total)) + ' (برآورد)' : ''}${tail.split(' · ').filter(Boolean).map(item => ' · ' + t(item)).join('')}`],
     [/^Sequential Thinking(?: · Step (\d+)(?: of (\d+) \(estimate\))?)?(?: · (revision|pending|running|completed|error|cancelled|working))?$/, (step,total,status) => `تفکر گام‌به‌گام${step ? ' · گام ' + number(Number(step)) : ''}${total ? ' از ' + number(Number(total)) + ' (برآورد)' : ''}${status ? ' · ' + (status === 'revision' ? 'بازبینی' : t(status)) : ''}`],
     [/^Plan · (Live|Last seen|Restored)$/, status => 'برنامه · ' + t(status)],
+    [/^(\d+) features? · (\d+) designs?$/, (features, designs) => `${number(Number(features))} ابزار · ${number(Number(designs))} طرح`],
+    [/^(\d+) of (\d+) models match\. Your selected model is kept\.$/, (matches, total) => `${number(Number(matches))} مدل از ${number(Number(total))} مدل پیدا شد. مدل انتخاب‌شده محفوظ است.`],
+    [/^(\d+) connected models\. Search by name or provider\.$/, count => `${number(Number(count))} مدل متصل. با نام یا ارائه‌دهنده جست‌وجو کنید.`],
+    [/^(\d+) (?:px|pixels)$/, width => `${number(Number(width))} پیکسل`],
+    [/^(Active|Hidden) · (Left sidebar|Right sidebar|Home screen|Above messages|Above input|Workspace page|Workspace navigation|Workspace design|Workspace)$/, (state, placement) => `${t(state)} · ${t(placement)}`],
+    [/^(Use chat model|Selected|Editing) · (.+)$/, (label, name) => `${{ 'Use chat model':'مدل گفت‌وگو', Selected:'مدل انتخاب‌شده', Editing:'در حال ویرایش' }[label]} · \u2068${name}\u2069`],
+    [/^Ready to install · (.+) · (Left sidebar|Right sidebar|Home screen|Above messages|Above input|Workspace page|Workspace navigation|Workspace design|Workspace)(?: Removed blocks lose their saved inputs: (.*))?$/, (name, placement, removed) => `آمادهٔ نصب · \u2068${name}\u2069 · ${t(placement)}${removed ? '\nداده‌های ذخیره‌شدهٔ بخش‌های حذف‌شده پاک می‌شوند: \u2068' + removed + '\u2069' : ''}`],
+    [/^(\d+)px content · (\d+)px \/ (\d+)px sidebars · (compact|comfortable|spacious) spacing$/, (main, left, right, spacing) => `عرض محتوا ${number(Number(main))} پیکسل · عرض نوار چپ ${number(Number(left))} و راست ${number(Number(right))} پیکسل · فاصله‌گذاری ${t(spacing)}`],
+    [/^Move (Mascot|Your panels|Projects|Pinned sessions|Sessions|Permissions|Active tools|Agent browser|Creative bridge|Code workspace|Paid API guard|Providers|Protocol log) (up|down)$/, (section, direction) => `جابه‌جایی «${t(section)}» به ${direction === 'up' ? 'بالا' : 'پایین'}`],
     [/^Last indexed (.+?)( · Coverage may be incomplete)?$/, (when, partial) => `آخرین فهرست‌سازی: ${when}${partial ? ' · ممکن است بخشی از سوابق هنوز آماده نباشد' : ''}`],
     [/^([1-6])\. (.+)$/, (n, label) => t(label) === label ? `${n}. ${label}` : `${number(Number(n))}. ${t(label)}`],
     [/^(.+) · (triggered|still-frame result; motion remains paused|click or use the matching number)$/, (label, state) => {

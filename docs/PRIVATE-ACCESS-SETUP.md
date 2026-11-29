@@ -28,7 +28,7 @@ The verifier runs synthetic checks without a network, mounts only allowlisted fi
 5. Choose **Pair a browser** on the PC. Open the displayed private HTTPS address on your phone with Tailscale connected and enter the one-time code there.
 6. Test the model list, a normal chat and a harmless tool request. Check that the tool approval appears before execution; reject the test if you do not want it to run.
 
-Keep pairing codes on your own devices. Codes expire after ten minutes and are single-use. A paired browser can return for twelve hours unless disconnected, revoked or its cookie is cleared. Up to four browsers may be paired.
+Keep pairing codes on your own devices. Codes expire after ten minutes and are single-use. Pairing lasts 30 days with **Remember this browser** selected, or 12 hours with it unchecked. Use the same private HTTPS address in a regular tab and allow the site to keep its cookies. Up to four browsers may be paired.
 
 ## What stays on the PC
 
@@ -39,6 +39,8 @@ The phone's Activity dashboard reads the PC's available history index. To make i
 ## Disconnect and recovery
 
 **Stop phone access** revokes all paired browsers and unused codes. It does not cancel PC tasks, delete history or remove the private Serve mapping. Revoke one browser from the PC list when only that browser should lose access.
+
+If Back or a link brings up the pairing page, it checks for a saved pairing before you need to enter a code. **Return to Seneschal** retries an existing pairing. If Brave keeps asking for codes, check **Shields → Advanced controls → Forget me when I close this site** and leave it off for this address. A PC entry can stay in the paired browser list after the phone has cleared its copy of the cookie.
 
 If the phone is stale, reload the browser page. A changed backend requires a host restart after active tasks finish; restarting only the gateway cannot load new code into an older host process. See [connection recovery](CONNECTION-RECOVERY.md) and [permission migration](PERMISSION-OVERRIDES.md).
 

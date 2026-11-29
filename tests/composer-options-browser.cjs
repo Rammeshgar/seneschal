@@ -111,13 +111,15 @@ const output = path.join(root, '.test-temp/composer-options'); fs.mkdirSync(outp
       await page.keyboard.press('Escape');
       assert.equal(await primary.evaluate(el => el === document.activeElement), true, 'keyboard-opened voice options return focus to Voice');
       await page.evaluate(() => $('#composerStopButton').hidden = true);
+      // Compare resting layout, not the intentional hover lift on the last button.
+      await page.mouse.move(1, 1); await page.waitForTimeout(250);
       const upload=await page.locator('#attachFilesButton').boundingBox(),setup=await trigger.boundingBox(),voice=await page.locator('.composer-voice-group').boundingBox(),submit=await send.boundingBox();
       assert.ok(upload.x < setup.x, 'Upload is the first action');
       assert.ok(voice.x+voice.width <= submit.x+1 && submit.x-voice.x-voice.width < 14, 'Voice is adjacent to Send');
       assert.ok(Math.abs(voice.y-submit.y) < 2, 'Voice and Send align on one row');
       const mascot=await page.locator('#aresToggle').boundingBox();
       assert.ok(mascot.x+mascot.width<=voice.x+1 && voice.x-mascot.x-mascot.width<14,'Mascot sits directly beside Voice');
-      assert.ok(Math.abs(mascot.y-voice.y)<2,'Mascot and Voice align');
+      assert.ok(Math.abs(mascot.y-voice.y)<2,`${label}: Mascot and Voice align ${JSON.stringify({mascot,voice,submit})}`);
       await trigger.click(); await page.screenshot({path:path.join(output, `${label}-open.png`)}); await trigger.click();
       await page.screenshot({path:path.join(output, `${label}-closed.png`)});
       assert.equal(await page.evaluate(() => fixtureSends), 0, 'opening controls never sends a message');

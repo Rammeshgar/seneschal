@@ -8,7 +8,7 @@ Seneschal gives OpenCode a personal workspace on Windows and WSL: per-session mo
 
 This is a public beta. It is useful today, but it is not a replacement for understanding which model provider you are using or what an approved tool action can change.
 
-**New here? Start with the [user guide](docs/USER-GUIDE.md).** It covers permissions, voice, the companion, Activity, phone access and everyday workflows. Download the Windows/WSL installer from the [releases page](https://github.com/Rammeshgar/seneschal/releases). This source is Beta 22.
+**New here? Start with the [user guide](docs/USER-GUIDE.md).** It covers permissions, voice, the companion, Activity, phone access and everyday workflows. Download the Windows/WSL installer from the [releases page](https://github.com/Rammeshgar/seneschal/releases). This source is Beta 24.
 
 ## What it is
 
@@ -25,6 +25,8 @@ Open **Activity** for Overview, Sessions, Usage and Service views. The optional 
 The optional [live Agenttrail Map](docs/agenttrail-map.md) visualizes observed session and tool states locally. The optional official Sequential Thinking MCP supports numbered planning and revisions in the restored activity feed. The OpenAI picker supports GPT-6.2 Astra, GPT-6.2 Sol and GPT-6.1 Terra alongside existing registered models; provider access is required.
 
 ### Voice, companion and personal workspace
+
+- **Creator** adds configurable panels and workspace pages from templates or model-generated descriptions. Preview and review the result before installing it, or use Design workspace to customize layout. See [Creator and appearance](docs/CREATOR-AND-APPEARANCE.md).
 
 - Browser speech and optional **NVIDIA cloud voice** are separate from the selected chat model. Cloud speech requires explicit consent and supported provider access; trial limits and provider processing still apply. Mic and speaker have separate mute controls.
 - The bundled **Seneschal 3D companion** follows listening, thinking and speaking. Move/resize it, dock it, rotate the camera, minimize it or open the full-screen companion view. Assets and Three.js modules are local.
@@ -87,7 +89,7 @@ Brave is preferred when installed. Otherwise, Seneschal opens in the Windows def
 
 1. Download the latest beta ZIP from [Releases](https://github.com/Rammeshgar/seneschal/releases).
 2. Extract it to a normal folder.
-3. Double-click `install.cmd`.
+3. Double-click `install.cmd`. Setup detects Node.js on Windows, lists installed WSL distributions, and finds OpenCode in your chosen distribution. Accept each detected value, enter a different path, or type `browse` to select an executable. The installer checks the versions before copying any files.
 4. Open **Seneschal** from the desktop shortcut.
 
 The installer copies the app to `%LOCALAPPDATA%\Seneschal`, detects the WSL home folder, creates a local desktop shortcut, and preserves any existing OpenCode configuration. If your distribution is not named Ubuntu, run:
@@ -95,6 +97,14 @@ The installer copies the app to `%LOCALAPPDATA%\Seneschal`, detects the WSL home
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\install.ps1 -WslDistribution "YourDistroName"
 ```
+
+For a custom installation of Node.js or OpenCode, you can also provide either location individually. OpenCode must be installed inside the selected Linux distribution:
+
+```powershell
+.\install.ps1 -WslDistribution Ubuntu -NodePath "D:\Tools\nodejs" -OpenCodePath "/opt/opencode/bin/opencode"
+```
+
+Add `-CheckOnly` to validate these prerequisites without installing Seneschal. Rerun `install.cmd` to change your choices; it remembers the previously selected locations.
 
 ## Providers and cost
 

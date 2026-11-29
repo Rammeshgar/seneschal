@@ -45,7 +45,7 @@ function createPhoneAccessControl({ port = 4196, control = require('./private-ac
     catch { return { state: 'needs-setup', qualified: false, devices: [], message: 'Private settings are missing or unreadable. Complete the existing PC setup guide; do not overwrite them.' }; }
     let qualified = true;
     try { control.requireQualification(); } catch { qualified = false; }
-    const base = { qualified, url: config.origin + '/', pairingMinutes: 10, browserHours: 12, busy };
+    const base = { qualified, url: config.origin + '/', pairingMinutes: 10, browserHours: 12, rememberedBrowserDays: 30, busy };
     if (config.upstreamPort !== port) return { ...base, state: 'blocked', devices: [], message: 'The configured private host uses a different workspace port. Review the PC settings before starting.' };
     try {
       const result = await probe();

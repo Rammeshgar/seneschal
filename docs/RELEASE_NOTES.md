@@ -1,18 +1,4 @@
-# Seneschal v0.2.1 beta 20 — November 1, 2026
-
-Beta 20 packages the work since the October 12 public update: private Phone Access, approval and question recovery, native Activity history, optional NVIDIA speech, the new Seneschal companion, local wallpaper worlds, English/Persian controls, contextual help and responsive layout improvements. It also softens the background behind the workspace and includes the current interface screenshot.
-
-Start with the [user guide](USER-GUIDE.md), [private phone setup](PRIVATE-ACCESS-SETUP.md), [permission migration](PERMISSION-OVERRIDES.md) and [Activity startup](ACTIVITY-STARTUP.md). The [changelog](../CHANGELOG.md) retains the earlier release history.
-
-Download `seneschal-v0.2.1-beta.20.zip` from this release, extract it, and run `install.cmd` on a supported Windows PC. The ZIP contains the existing script-based installer, source, local assets, guides and tests. It requires WSL, Node.js and an existing OpenCode installation; it is not a standalone desktop executable or a signed native installer. Node 22.16+ is recommended for the complete feature set, including SQLite backups. Optional voice and integrations require their own supported access and setup.
-
-Older packaged installations can use **Settings → App updates** when the release is available. The update download must match GitHub's SHA-256 digest. Source checkouts update through Git. `SHA256SUMS.txt` accompanies the ZIP for independent verification.
-
-The full source suite passed 288 tests; the separate Phone Access verifier passed 207 synthetic checks. These do not replace actual Windows/WSL, microphone and phone testing on a new installation. Phone Access requires fresh qualification on the installed copy. See [validation scope](VALIDATION.md).
-
-Local credentials, histories, backups, browser profiles, development notes and model runtimes are excluded. Optional integrations still need their own setup and supported provider access. Finish active tasks before restarting an older host to load backend changes, then reload the browser pages.
-
-## Historical beta 15 notes
+# Seneschal v0.2.1 beta 15
 
 Agent Board work is now clearly separated from ordinary conversations. Board Architect and worker sessions no longer clutter the Sessions, pinned Sessions, archive manager, project counts, or command search. They remain retained inside their board cards, where their work can still be reopened and inspected.
 

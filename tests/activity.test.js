@@ -9,11 +9,7 @@ const { PassThrough } = require('node:stream');
 const { createActivity, normalizeSession, linuxPath, shellQuote } = require('../scripts/activity-server');
 const row = { id: 'opencode:ses_demo', source: 'opencode', sourceSessionId: 'ses_demo', displayTitle: 'A real session', metrics: { totalTokens: 0, inputTokens: 0, outputTokens: 17, cacheReadTokens: 0, reasoningTokens: 3 }, activityCounts: { toolCalls: 0 }, totalTurns: 1, estimatedCost: 0 };
 function fixture(t, responder = () => ({}), portCheck = async () => false, scheduler = {}) {
-  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'seneschal-activity-'));
-  // The mocked WSL runtime requires a Windows drive path. On POSIX this is a
-  // unique relative scratch directory, not a real Windows installation.
-  const root = process.platform === 'win32' ? temporary : 'C:\\seneschal-fixture\\' + path.basename(temporary);
-  if (root !== temporary) fs.mkdirSync(root);
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'seneschal-activity-'));
   const calls = [], scripts = [], processes = [];
   let main;
   const spawnProcess = () => {
@@ -37,7 +33,7 @@ function fixture(t, responder = () => ({}), portCheck = async () => false, sched
     return { ok: !value?.httpError, status: value?.httpError || 200, json: async () => value };
   };
   const manager = createActivity({ root, distribution: 'Ubuntu', linuxHome: '/home/test', fetcher, spawnProcess, portCheck, sleeper: () => new Promise(resolve => setImmediate(resolve)) });
-  t.after(async () => { await manager.dispose(); fs.rmSync(root, { recursive: true, force: true }); if (root !== temporary) fs.rmSync(temporary, { recursive: true, force: true }); });
+  t.after(async () => { await manager.dispose(); fs.rmSync(root, { recursive: true, force: true }); });
   const route = (suffix, query = '', method = 'GET') => manager.handle({ method }, '/workspace/activity' + suffix, new URLSearchParams(query));
   return { manager, route, calls, scripts, processes };
 }

@@ -10,7 +10,7 @@ function browser(globals = {}) {
 }
 function wav() { return Buffer.from(browser().voice.wave(new Float32Array(1600), 16000)); }
 async function fixture(t, options = {}) {
-  const calls = [], speech = createNvidiaSpeech({ readKey: () => 'nvapi-' + 'synthetic-fixture-not-a-secret', fetcher: async (...args) => { calls.push(args); return new Response(JSON.stringify({ text: 'Synthetic voice test' }), { status: 200 }); }, ...options });
+  const calls = [], speech = createNvidiaSpeech({ readKey: () => 'nvapi-synthetic-test-key-not-a-real-credential', fetcher: async (...args) => { calls.push(args); return new Response(JSON.stringify({ text: 'Synthetic voice test' }), { status: 200 }); }, ...options });
   const server = http.createServer((req, res) => { if (!speech.handle(req, res, req.url, (res, status, body) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); })) { res.writeHead(404); res.end(); } });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
@@ -354,6 +354,9 @@ test('voice request IDs preserve the engine layout and ordering; waiting begins 
 
 test('a fast answer before the send acknowledgement is spoken once and never puts Talk back into waiting', async () => {
   const f = talkFixture(true), session = { id: 'ses_synthetic', directory: 'synthetic-project' };
+  const activityEvents = [];
+  f.context.CustomEvent = class CustomEvent { constructor(type, options) { this.type = type; this.detail = options?.detail; } };
+  f.context.window.dispatchEvent = event => { activityEvents.push([event.type, event.detail]); return true; };
   Object.assign(f.state, { openCodeCommands: [], selectedAgent: 'build', selectedVariants: {}, statuses: {} });
   const noop = () => {};
   Object.assign(f.context, {
@@ -374,6 +377,7 @@ test('a fast answer before the send acknowledgement is spoken once and never put
   vm.runInContext(app.slice(app.indexOf('  async function sendPrompt('), app.indexOf('  async function expandSessionReferences(')), f.context);
   assert.equal(await f.context.sendPrompt('Current spoken question', { voice: true }), true);
   assert.deepEqual(f.played, ['Fast current answer']); assert.equal(f.state.voiceAwaitingResponse, false); assert.equal(f.state.voiceTurn, null);
+  assert.deepEqual(activityEvents, [['seneschal-progress-turn-start', session.id]]);
 });
 
 test('concurrent idle events share one read-only reply check', async () => {

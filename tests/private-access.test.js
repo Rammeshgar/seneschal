@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
-const { COOKIE, SESSION_MS, PAIR_MS, validateConfig, requestPath, requestBoundary, allowedRoute, readCookie, createSessions } = require('../scripts/private-access-policy.cjs');
+const { COOKIE, SESSION_MS, REMEMBER_MS, PAIR_MS, validateConfig, requestPath, requestBoundary, allowedRoute, readCookie, createSessions } = require('../scripts/private-access-policy.cjs');
 const { createGateway, pairPage, sanitize } = require('../scripts/private-access-gateway.cjs');
 const { setupMobileNavigation, setupInspectorNavigation } = require('../app/private-access.js');
 const vm = require('node:vm');
@@ -271,7 +271,7 @@ test('the release PATCH merge contract cannot be mistaken for clearing; restrict
 test('every app prompt path uses permission preflight, including board planning and slash commands', () => {
   const source = fs.readFileSync(path.join(__dirname, '../app/app.js'), 'utf8');
   assert.doesNotMatch(source, /await api\(`\/session\/[^\n]+\/(?:prompt_async|command)`/);
-  assert.equal((source.match(/await submitSessionInput\(/g) || []).length, 4);
+  assert.equal((source.match(/await submitSessionInput\(/g) || []).length, 5);
   assert.match(source, /if \(state.selectedAgent === "chat"\) \{ toast\("Switch to Build or Plan before running workspace commands/);
 });
 
@@ -650,6 +650,37 @@ async function fixture(t, { providerData, configData } = {}) {
   return { gateway, calls, request, pair, port, advance: ms => { clock += ms; } };
 }
 
+test('remembered browser survives sleep-length gaps and restart but expires and revokes durably', () => {
+  let clock = 1700000000000, saved;
+  const store = createSessions({ now: () => clock, save: value => { saved = structuredClone(value); } });
+  const paired = store.pair(store.pairCode(), 'Personal phone', true);
+  assert.equal(paired.session.expiresAt - paired.session.createdAt, REMEMBER_MS);
+  assert.equal(JSON.stringify(saved).includes(paired.token), false);
+  clock += 7 * 24 * 60 * 60 * 1000;
+  const resumed = createSessions({ state: saved, now: () => clock, save: value => { saved = structuredClone(value); } });
+  assert.ok(resumed.authenticate(paired.token));
+  resumed.revoke(paired.session.id);
+  assert.equal(createSessions({ state: saved, now: () => clock }).authenticate(paired.token), null);
+  const other = resumed.pair(resumed.pairCode(), 'Second phone', true);
+  clock += REMEMBER_MS;
+  assert.equal(resumed.authenticate(other.token), null);
+});
+
+test('pairing form offers a bounded remembered cookie and preserves choice on invalid code', { timeout: 15000 }, async t => {
+  const f = await fixture(t);
+  assert.match((await f.request('/remote/pair')).text, /name="remember" value="yes" checked/);
+  const invalid = await f.request('/remote/pair', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, payload: 'code=wrong&remember=yes' });
+  assert.equal(invalid.status, 400); assert.match(invalid.text, /name="remember" value="yes" checked/);
+  const code = f.gateway.sessions.pairCode();
+  const result = await f.request('/remote/pair', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, payload: new URLSearchParams({ code, remember: 'yes' }).toString() });
+  assert.equal(result.status, 303); assert.match(result.headers['set-cookie'][0], /Max-Age=2592000/);
+  const cookie = result.headers['set-cookie'][0].split(';')[0];
+  f.advance(SESSION_MS + 1);
+  assert.equal((await f.request('/remote/status', { cookie })).status, 200);
+  f.advance(REMEMBER_MS);
+  assert.equal((await f.request('/remote/status', { cookie })).status, 401);
+});
+
 test('gateway denies unpaired/wrong identity; injects host banner without exporting local auth', { timeout: 15000 }, async t => {
   const f = await fixture(t);
   assert.equal((await f.request('/api/session')).status, 401);
@@ -728,7 +759,7 @@ test('SSE is authenticated and closes on revocation or expiry; reconnect never s
 });
 
 test('pairing form has labels, error association and no inline executable script', () => {
-  const html = pairPage('Wrong <code>'); assert.match(html, /label for="code"/); assert.match(html, /aria-invalid="true"/); assert.match(html, /role="alert"/); assert.match(html, /Wrong &lt;code&gt;/); assert.equal(html.includes('<script'), false);
+  const html = pairPage('Wrong <code>'); assert.match(html, /label for="code"/); assert.match(html, /aria-invalid="true"/); assert.match(html, /role="alert"/); assert.match(html, /Wrong &lt;code&gt;/); const scripts=[...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];assert.equal(scripts.length,1);assert.match(scripts[0][1],/src="\/remote\/pair-client.js"/);assert.equal(scripts[0][2].trim(),'');
   const client = fs.readFileSync(path.join(__dirname, '..', 'app', 'private-access.js'), 'utf8');
   assert.equal(client.includes('localStorage'), false); assert.equal(client.includes('prompt_async'), false);
 });
@@ -1376,4 +1407,110 @@ test('phone controls exit remotely; the local synthetic dialog starts only on cl
   allowConfirm = true; actions.stop.onclick(); await flush(); assert.equal(calls.filter(call => call.url.endsWith('/stop')).length, 1); assert.equal(actions.start.disabled, false);
   for (const call of calls.filter(call => call.method === 'POST')) { assert.equal(call.credentials, 'same-origin'); assert.equal(call.body, '{}'); }
   ids.phoneAccessClose.onclick(); assert.equal(intervals.size, 0);
+});
+
+
+test('workspace interaction assets are exact read-only phone routes', () => {
+  for(const file of ['workspace-controls.js','workspace-controls.css']) {
+    assert.equal(allowedRoute('GET','/workspace/'+file),true);
+    assert.equal(allowedRoute('POST','/workspace/'+file),false);
+    assert.equal(allowedRoute('GET','/workspace/'+file+'.backup'),false);
+  }
+});
+
+
+test('paired browser returns from the code page without changing its session or consuming another code', {timeout:15000}, async t=>{
+  const f=await fixture(t),cookie=await f.pair(),before=f.gateway.sessions.list(),nextCode=f.gateway.sessions.pairCode();
+  const back=await f.request('/remote/pair',{cookie});assert.equal(back.status,303);assert.equal(back.headers.location,'/');assert.equal(back.headers['set-cookie'],undefined);
+  const oldForm=await f.request('/remote/pair',{cookie,method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},payload:'code=ALREADY-USED&label=Old+form'});assert.equal(oldForm.status,303);assert.equal(oldForm.headers['set-cookie'],undefined);assert.deepEqual(f.gateway.sessions.list(),before);
+  const second=await f.request('/remote/pair',{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},payload:new URLSearchParams({code:nextCode,label:'Second fixture'}).toString()});assert.equal(second.status,303,'an already-paired return did not consume the next code');assert.equal(f.gateway.sessions.list().length,2);
+  assert.equal((await f.request('/remote/pair',{cookie,headers:{'tailscale-user-login':'other@example.invalid'}})).status,403);assert.equal((await f.request('/remote/pair',{cookie,method:'POST',headers:{origin:'https://other.invalid','content-type':'application/x-www-form-urlencoded'},payload:'code=old'})).status,403);
+});
+
+test('expired, revoked and invalid pairings still require a code; recovery script is same-origin and public to the owner', {timeout:15000}, async t=>{
+  const f=await fixture(t),cookie=await f.pair();f.advance(SESSION_MS+1);
+  const expired=await f.request('/remote/pair',{cookie});assert.equal(expired.status,200);assert.match(expired.text,/action="\/remote\/pair"/);assert.match(expired.text,/src="\/remote\/pair-client.js"/);
+  const cookie2=await f.pair();await f.request('/remote/logout',{cookie:cookie2,method:'POST'});assert.equal((await f.request('/remote/pair',{cookie:cookie2})).status,200);assert.equal((await f.request('/remote/pair',{cookie:COOKIE+'=invalid'})).status,200);
+  const script=await f.request('/remote/pair-client.js');assert.equal(script.status,200);assert.match(script.text,/location.replace/);assert.equal(script.text.includes(localToken),false);assert.equal(script.headers['cache-control'],'no-store');assert.match(script.headers['content-security-policy'],/script-src 'self'/);assert.equal((await f.request('/remote/pair-client.js',{headers:{'tailscale-user-login':'other@example.invalid'}})).status,403);
+});
+
+test('cross-site arrival and unauthenticated requests cannot erase a saved pairing', { timeout: 15000 }, async t => {
+  const f = await fixture(t);
+  const cookie = await f.pair();
+  const before = f.gateway.sessions.list();
+  for (const pathname of ['/', '/index.html']) {
+    const arrival = await f.request(pathname, { headers: { 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate' } });
+    assert.equal(arrival.status, 303);
+    assert.equal(arrival.headers.location, '/remote/pair');
+    assert.equal(arrival.headers['set-cookie'], undefined);
+  }
+  const form = await f.request('/remote/pair');
+  assert.equal(form.status, 200);
+  assert.equal(form.headers['set-cookie'], undefined);
+  for (const pathname of ['/remote/status', '/api/session']) {
+    const denied = await f.request(pathname, { cookie: COOKIE + '=' + 'x'.repeat(43) });
+    assert.equal(denied.status, 401);
+    assert.equal(denied.headers['set-cookie'], undefined);
+  }
+  assert.equal((await f.request('/remote/status', { cookie })).status, 200);
+  assert.equal((await f.request('/', { cookie })).status, 200);
+  assert.deepEqual(f.gateway.sessions.list(), before);
+  const logout = await f.request('/remote/logout', { method: 'POST', cookie });
+  assert.match(logout.headers['set-cookie'][0], /SameSite=Strict; Path=\/; Max-Age=0/);
+});
+
+test('background pairing saves the same strict cookie without leaving a form navigation in history', { timeout: 15000 }, async t => {
+  const f = await fixture(t);
+  const code = f.gateway.sessions.pairCode();
+  const headers = { accept: 'application/json', 'content-type': 'application/x-www-form-urlencoded' };
+  const payload = new URLSearchParams({ code, remember: 'yes' }).toString();
+  const denied = await f.request('/remote/pair', { method: 'POST', headers: { ...headers, origin: 'https://other.invalid' }, payload });
+  assert.equal(denied.status, 403);
+  const result = await f.request('/remote/pair', { method: 'POST', headers, payload });
+  assert.equal(result.status, 204);
+  assert.equal(result.headers.location, undefined);
+  assert.match(result.headers['set-cookie'][0], /Secure; HttpOnly; SameSite=Strict; Path=\/; Max-Age=2592000/);
+  const cookie = result.headers['set-cookie'][0].split(';')[0];
+  assert.equal((await f.request('/remote/status', { cookie })).status, 200);
+  const repeat = await f.request('/remote/pair', { method: 'POST', headers, payload, cookie });
+  assert.equal(repeat.status, 204);
+  assert.equal(repeat.headers['set-cookie'], undefined);
+  const used = await f.request('/remote/pair', { method: 'POST', headers, payload });
+  assert.equal(used.status, 400);
+  assert.match(JSON.parse(used.text).error, /invalid or expired/);
+  assert.equal(f.gateway.sessions.list().length, 1);
+});
+
+function pairingReturnFixture(responses=[401]){
+  const {setupPairingReturn}=require('../app/pairing.js'),doc=new EventTarget(),view=new EventTarget(),redirects=[],requests=[],timers=new Map();let sequence=0;
+  doc.hidden=false;const notice={hidden:true,textContent:''};doc.getElementById=id=>id==='pairingStatus'?notice:null;
+  Object.assign(view,{navigator:{onLine:true},AbortController,location:{replace:value=>redirects.push(value)},setTimeout:callback=>{const id=++sequence;timers.set(id,callback);return id;},clearTimeout:id=>timers.delete(id),fetch:async(url,options)=>{requests.push({url,options});const response=responses.shift()??401;if(response instanceof Error)throw response;if(response?.then)return await response;return {status:response,body:{cancel:async()=>{}}};}});
+  const cleanup=setupPairingReturn(doc,view),flush=async()=>{for(let i=0;i<16;i++)await Promise.resolve();},emit=(target,type,extra={})=>target.dispatchEvent(Object.assign(new Event(type),extra));return {doc,view,redirects,requests,timers,notice,cleanup,flush,emit};
+}
+
+test('cached pairing page checks saved cookie on Back/Forward and uses replace without resending the old code',async()=>{
+  const f=pairingReturnFixture([401,200]);await f.flush();assert.deepEqual(f.redirects,[]);f.emit(f.view,'pagehide',{persisted:true});f.emit(f.view,'pageshow',{persisted:true});await f.flush();assert.deepEqual(f.redirects,['/']);assert.equal(f.requests.length,2);
+  for(const {url,options}of f.requests){assert.equal(url,'/remote/status');assert.equal(options.credentials,'same-origin');assert.equal(options.cache,'no-store');assert.equal(options.body,undefined);assert.equal(options.method,undefined);}assert.equal(f.timers.size,0);f.cleanup();f.emit(f.view,'online');await f.flush();assert.equal(f.requests.length,2);
+});
+
+test('pairing check trusts the PC response when the browser reports offline', async () => {
+  const f = pairingReturnFixture([401, 200]);
+  await f.flush();
+  f.view.navigator.onLine = false;
+  f.emit(f.view, 'pageshow', { persisted: true });
+  await f.flush();
+  assert.deepEqual(f.redirects, ['/']);
+  f.cleanup();
+});
+
+test('pairing recovery does not redirect on expiry, wrong identity or network errors and can retry online',async()=>{
+  const f=pairingReturnFixture([new Error('offline'),403,401,200]);await f.flush();assert.equal(f.notice.hidden,false);assert.deepEqual(f.redirects,[]);
+  f.emit(f.view,'online');await f.flush();assert.deepEqual(f.redirects,[]);f.emit(f.view,'pageshow');await f.flush();assert.deepEqual(f.redirects,[]);f.emit(f.view,'online');await f.flush();assert.deepEqual(f.redirects,['/']);f.emit(f.view,'pagehide',{persisted:false});assert.equal(f.timers.size,0);const calls=f.requests.length;f.emit(f.view,'pageshow');await f.flush();assert.equal(f.requests.length,calls);
+});
+
+
+test('a late check from before cached Back navigation cannot redirect or clear the newer check',async()=>{
+  let oldResolve,newResolve;const old=new Promise(resolve=>oldResolve=resolve),next=new Promise(resolve=>newResolve=resolve),f=pairingReturnFixture([old,next,200]);
+  assert.equal(f.requests.length,1);f.emit(f.view,'pagehide',{persisted:true});assert.equal(f.requests[0].options.signal.aborted,true);f.emit(f.view,'pageshow',{persisted:true});assert.equal(f.requests.length,2);
+  oldResolve({status:200,body:{cancel:async()=>{}}});await f.flush();assert.deepEqual(f.redirects,[]);newResolve({status:401,body:{cancel:async()=>{}}});await f.flush();assert.deepEqual(f.redirects,[]);f.emit(f.view,'online');await f.flush();assert.deepEqual(f.redirects,['/']);f.cleanup();assert.equal(f.timers.size,0);
 });

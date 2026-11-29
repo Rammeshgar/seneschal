@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.1-beta.24
+
+- Restore the current desktop Creator, custom panels, workspace layout and appearance controls, responsive navigation, integrated guides and updated localization to the downloadable application.
+- Include the Beta 23 prerequisite selection installer and keep its selected Node.js, WSL and OpenCode paths in use after an in-app update.
+- Keep the existing update flow, local settings and independent OpenCode installation. Phone Access must be reverified when its qualified files change.
+
+## 0.2.1-beta.23 — 2026-11-28
+
+- Guide Windows users through choosing their existing Node.js location, WSL distribution and Linux OpenCode location individually, with version checks before installation.
+- Support executable and folder paths, including the Windows Explorer view of Linux files, and remember each selected location for future launches and engine version checks.
+- Add a check-only setup mode and preserve legacy Desktop files when using manual setup.
+
 ## 0.2.1-beta.22 — 2026-11-22
 
 - Fix clean installation on Windows PowerShell 5.1 when the Windows and WSL usernames differ: write UTF-8 without a byte-order mark and accept BOM-prefixed settings from previous installs.

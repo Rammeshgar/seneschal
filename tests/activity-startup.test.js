@@ -60,7 +60,9 @@ test('startup preferences are exact-local-origin PC controls, never exposed to t
 });
 test('server startup hook is non-blocking and preference requests pass the local boundary', () => {
   const server = fs.readFileSync(path.join(__dirname, '../server.js'), 'utf8');
-  assert.match(server, /proxy\.once\("listening", \(\) => \{\s*void activityStartup\.run\(\)/);
+  const listener = server.slice(server.indexOf('proxy.once("listening", () => {'), server.indexOf('listenWithRetry(proxy, publicPort'));
+  assert.match(listener, /void \(async\(\)=>\{\s*await activityStartup\.run\(\);/);
+  assert.match(listener, /\}\)\(\);[\s\S]*startClassicProxy\(\);\s*openWorkspace\(\);/);
   assert.match(server, /localPreferenceBoundary\(request, publicPort\)/);
   const { qualifiedFiles } = require('../scripts/private-access.cjs');
   assert.ok(qualifiedFiles.includes('scripts/activity-server.js')); assert.ok(qualifiedFiles.includes('tests/activity-startup.test.js'));

@@ -16,7 +16,10 @@
     <link rel="stylesheet" href="/workspace/questions.css" />
     <link rel="stylesheet" href="/workspace/ares.css" />
     <link rel="stylesheet" href="/workspace/wallpapers.css" />
-  </head>
+      <link rel="stylesheet" href="/workspace/creator.css">
+      <link rel="stylesheet" href="/workspace/workspace-layout.css">
+    <link rel="stylesheet" href="/workspace/workspace-controls.css">
+</head>
   <body>
     <div class="ambient ambient-one" aria-hidden="true"></div>
     <div class="ambient ambient-two" aria-hidden="true"></div>
@@ -56,6 +59,7 @@
           <button class="icon-button" id="refreshButton" title="Refresh workspace" aria-label="Refresh workspace">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5"/><path d="M18.1 15A7 7 0 1 1 17 6.1L20 9"/></svg>
           </button>
+          <button class="icon-button guide-shortcut" id="guideTopButton" type="button" aria-label="Help and guides" title="Help and guides">?</button>
           <button class="theme-switch" id="themeSwitch" aria-label="Switch color theme" title="Switch day or night theme">
             <span class="theme-track"><i class="sun">☼</i><i class="moon">◒</i><b></b></span>
             <span id="themeLabel">Night</span>
@@ -82,6 +86,8 @@
           <button type="button" class="compact-rail-button" id="compactSessions" aria-label="Show sessions" title="Sessions" aria-controls="sessionsRailSection"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v12H9l-5 4zM8 8h8M8 12h5"/></svg></button>
         </nav>
         <div class="side-scroll">
+          <div class="ares-sidebar-slot" id="aresLeftSidebarSlot"></div>
+          <section id="creatorLeftPanelsSection" class="rail-section" hidden><h2 class="rail-heading">Your panels</h2><div id="creatorLeftPanelSlot"></div></section>
           <section class="rail-section" id="projectsRailSection">
             <div class="rail-heading"><span>Projects</span><span class="rail-heading-actions"><button class="rail-collapse-button" id="projectsCollapseButton" type="button" aria-label="Minimize projects" aria-expanded="true"><svg viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></svg></button><button id="addProjectButton" aria-label="Add project">+</button></span></div>
             <div class="project-list" id="projectList"></div>
@@ -104,6 +110,10 @@
           <button class="rail-link workspace-tools-trigger" id="workspaceToolsButton" type="button" popovertarget="workspaceToolsPanel" aria-label="Workspace tools" title="Workspace tools" aria-expanded="false" aria-controls="workspaceToolsPanel"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg><span>Workspace tools</span><span class="workspace-tools-chevron" aria-hidden="true">⌃</span></button>
           <div class="workspace-tools-panel" id="workspaceToolsPanel" popover="auto" role="region" aria-labelledby="workspaceToolsTitle">
           <h2 id="workspaceToolsTitle">Workspace tools</h2>
+          <button class="rail-link" id="creatorOpen" type="button" title="Add a feature or customize your workspace layout."><span aria-hidden="true">✦</span><span>Creator</span><small>Features &amp; layout</small></button>
+          <button class="rail-link" id="panelSizesOpen" type="button" title="Resize either sidebar, or restore its usual width."><span aria-hidden="true">↔</span><span>Panel sizes</span></button>
+          <button class="rail-link" id="workspaceLayoutReset" type="button"><span aria-hidden="true">↺</span><span>Reset layout</span></button>
+          <button class="rail-link" id="guideOpen" type="button" title="A plain-language guide to Seneschal"><span aria-hidden="true">?</span><span>Help &amp; guides</span></button>
           <button class="rail-link" id="workspaceRefreshButton" type="button" aria-describedby="workspaceRefreshStatus"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5"/><path d="M18.1 15A7 7 0 1 1 17 6.1L20 9"/></svg><span>Refresh workspace</span></button>
           <p id="workspaceRefreshStatus" role="status" aria-live="polite" aria-atomic="true">Reload data without restarting or stopping tasks.</p>
           <p>Boards & conversations</p>
@@ -144,6 +154,15 @@
             </div>
           </div>
 
+          <section class="pinned-message-shelf" id="pinnedMessageShelf" aria-label="Pinned messages" hidden>
+            <header><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 3 8 8-3 1-4 6-1-6-3-3zM8 16l-4 4"/></svg><strong>Pinned messages</strong><small id="pinnedMessageCount">0</small></span><button type="button" id="pinnedMessagesCollapseButton" aria-label="Minimize pinned messages" aria-expanded="true" aria-controls="pinnedMessageList"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></button></header>
+            <div class="pinned-message-list" id="pinnedMessageList"></div>
+          </section>
+          <div class="workspace-preview-notice" id="workspacePreviewNotice" role="status" hidden><span>Trying a workspace design · not saved yet</span><button type="button" id="workspacePreviewSave">Save design</button><button type="button" id="workspacePreviewUndo">Undo preview</button></div>
+          <nav class="creator-workspace-nav" id="creatorWorkspaceNav" aria-label="Your workspace pages" hidden></nav>
+          <div class="conversation-content">
+          <section class="creator-workspace-page" id="creatorWorkspacePage" aria-label="Your workspace page" hidden><header><h2 id="creatorWorkspacePageTitle" data-no-i18n dir="auto"></h2><button type="button" id="creatorWorkspaceEdit">Edit feature</button><button type="button" id="creatorWorkspaceDelete" class="creator-delete">Delete feature</button><button type="button" id="creatorWorkspaceBack">Back to chat</button></header><div id="creatorWorkspacePageBody"></div></section>
+          <div class="creator-surface-slot creator-chat-slot" id="creatorChatSlot"></div>
           <div class="welcome" id="welcomeView">
             <div class="topology" aria-hidden="true">
               <span class="orbit orbit-a"></span><span class="orbit orbit-b"></span><span class="orbit orbit-c"></span>
@@ -153,27 +172,21 @@
             <p class="eyebrow">YOUR PRIVATE AI SENESCHAL</p>
             <h1><span id="welcomePeriod">Night Studio</span><br /><em>At your command, My Lord.</em></h1>
             <p class="welcome-copy">Choose a project and begin a conversation. Local tools follow your approval policy; selected context is sent only to the cloud model you choose.</p>
-            <div class="quick-grid">
-              <button class="quick-card clay" data-prompt="Inspect this project and explain its architecture, key files, and likely risks.">
-                <span class="quick-icon">⌁</span><strong>Analyze project</strong><small>Map structure and identify risks</small><i>01</i>
-              </button>
-              <button class="quick-card ochre" data-prompt="Summarize the most important documentation in this project and give me practical next steps.">
-                <span class="quick-icon">▤</span><strong>Summarize</strong><small>Distill docs and references</small><i>02</i>
-              </button>
-              <button class="quick-card cobalt" data-prompt="Review the current interface and propose a polished, accessible implementation plan.">
-                <span class="quick-icon">◇</span><strong>Design UI</strong><small>Craft accessible components</small><i>03</i>
-              </button>
-            </div>
+            <section class="home-workbench" aria-label="Customize and control your workspace">
+              <button type="button" id="homeCreateFeature" title="Build a feature from a description or start with a ready-to-use template."><span aria-hidden="true">✦</span><span><strong>Add a feature</strong><small>Describe it or try a template</small></span></button>
+              <button type="button" id="homeManageFeatures" title="Find, open, edit, hide or delete features you have added."><span aria-hidden="true">▦</span><span><strong>Manage features</strong><small id="homeFeaturesCount">Your tools and saved designs</small></span></button>
+              <button type="button" id="homeManageAccess" title="Choose when tools must ask for approval and review the access level."><span aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6l8-3Z"/><path d="M12 8v5m0 3h.01"/></svg></span><span><strong>Manage access</strong><small>Approvals &amp; access levels</small></span></button>
+            </section>
+            <div class="creator-surface-slot creator-home-slot" id="creatorHomeSlot"></div>
+
           </div>
 
+          <div class="conversation-history">
           <div class="message-scroll" id="messageScroll" hidden>
-            <section class="pinned-message-shelf" id="pinnedMessageShelf" hidden>
-              <header><span><svg viewBox="0 0 24 24"><path d="m8 3 8 8-3 1-4 6-1-6-3-3zM8 16l-4 4"/></svg><strong>Pinned messages</strong><small id="pinnedMessageCount">0</small></span><button type="button" id="pinnedMessagesCollapseButton" aria-label="Minimize pinned messages" aria-expanded="true"><svg viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></svg></button></header>
-              <div class="pinned-message-list" id="pinnedMessageList"></div>
-            </section>
             <div class="message-list" id="messageList"></div>
-            <nav class="message-map" id="messageMap" aria-label="Conversation steps" hidden></nav>
             <button class="resume-follow" id="resumeFollowButton" type="button" hidden>Jump to latest</button>
+          </div>
+          <nav class="message-map" id="messageMap" aria-label="Conversation steps" hidden></nav>
           </div>
 
           <div class="conversation-bottom" id="conversationBottom">
@@ -182,8 +195,9 @@
             <section class="question-dock" id="questionDock" aria-label="Pending question" hidden></section>
           </div>
 
+          <div class="creator-surface-slot creator-composer-slot" id="creatorComposerSlot"></div>
           <form class="composer" id="composerForm">
-            <div class="composer-topline"><span id="composerProject">No project selected</span><span class="composer-top-actions"><span id="modelCapability" hidden>Text + tools</span><button type="button" id="composerMinimizeButton" aria-label="Minimize message input" hidden>Minimize</button><button type="button" id="composerSizeButton" aria-label="Maximize message input" title="Expand prompt">↗</button></span></div>
+            <div class="composer-topline"><span id="composerProject">No project selected</span><span class="composer-top-actions"><button type="button" id="workspaceQuickButton" class="workspace-quick-trigger" popovertarget="workspaceQuickPanel" aria-expanded="false" aria-controls="workspaceQuickPanel" title="Workspace: add features, manage features, or review access levels"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg><span>Workspace</span></button><span id="modelCapability" hidden>Text + tools</span><button type="button" id="composerMinimizeButton" aria-label="Minimize message input" hidden>Minimize</button><button type="button" id="composerSizeButton" aria-label="Maximize message input" title="Expand prompt">↗</button></span></div>
             <div class="composer-body" id="composerBody">
             <p class="connection-recovery-status" id="connectionRecoveryStatus" role="status" aria-live="polite" aria-atomic="true" hidden></p>
             <textarea id="promptInput" rows="1" placeholder="Describe the desired state, ask a question, or use / for commands…" aria-label="Message Seneschal" aria-describedby="promptDeliveryStatus"></textarea>
@@ -242,6 +256,7 @@
             </div>
           </form>
           </div>
+          </div>
         </section>
 
         <aside class="inspector" id="inspector">
@@ -270,6 +285,10 @@
           </section>
 
           <div class="inspector-content" id="inspectorContent">
+          <section class="inspector-block" id="creatorPanelsSection" hidden>
+            <div class="block-title"><span>Your panels</span><button type="button" id="creatorManage">Manage</button></div>
+            <p id="creatorPanelStatus" role="status"></p><div id="creatorPanelSlot"></div>
+          </section>
 
           <section class="inspector-block" id="inspectorPermissionsSection" data-inspector-section="permissions">
             <div class="block-title"><span>Permissions</span><button type="button" class="inline-settings-button" id="openApprovalButton">Manage</button></div>
@@ -415,7 +434,7 @@
           <button type="button" class="primary-button atmosphere-preview-button" id="atmospherePreviewButton">Explore full scene ↗</button>
           <div class="atmosphere-button-row"><button type="button" class="secondary-button" id="atmospherePause" aria-pressed="false">Pause motion</button><button type="button" class="secondary-button" id="atmosphereNext">Next world →</button></div>
           <fieldset id="atmosphereSceneControls"><legend>This scene</legend>
-            <label class="atmosphere-control" for="atmospherePalette"><span>Color story</span><select id="atmospherePalette" data-pref="palette" data-scene="true"><option value="auto">Follow day / night</option><option value="nocturne">Nocturne · cool midnight</option><option value="ember">Ember · warm dusk</option><option value="sakura">Sakura · violet evening</option></select></label>
+            <label class="atmosphere-control" for="atmospherePalette"><span>Color story</span><select id="atmospherePalette" title="A manual color story lasts until the next Day/Night switch." data-pref="palette" data-scene="true"><option value="auto">Follow day / night</option><option value="nocturne">Nocturne · cool midnight</option><option value="ember">Ember · warm dusk</option><option value="sakura">Sakura · violet evening</option></select></label><button type="button" id="atmosphereFollowTheme" hidden>Follow Day/Night</button>
             <div id="atmosphereWeatherControls"><label class="atmosphere-control" for="atmosphereWeather"><span id="atmosphereWeatherLabel">Weather</span><select id="atmosphereWeather" data-pref="weather" data-scene="true"><option value="clear">Clear</option><option value="rain">Rain</option><option value="snow">Snow</option><option value="mist">Mist</option></select></label>
             <label class="atmosphere-control" for="atmosphereIntensity"><span><span id="atmosphereIntensityLabel">Weather strength</span><output id="atmosphereIntensityValue" for="atmosphereIntensity">55%</output></span><input id="atmosphereIntensity" type="range" min="0" max="100" data-pref="intensity" data-scene="true" /></label></div>
             <label class="atmosphere-control" for="atmosphereActivity"><span><span id="atmosphereActivityLabel">World activity</span><output id="atmosphereActivityValue" for="atmosphereActivity">60%</output></span><input id="atmosphereActivity" type="range" min="0" max="100" data-pref="worldActivity" data-scene="true" /></label>
@@ -490,8 +509,8 @@
           <label><input type="radio" name="approvalProfile" value="trusted" /><span><strong>Trusted project</strong><small>Build may edit files and run commands without asking. External, browser, and Blender actions still ask.</small></span></label>
         </div>
         <div class="approval-warning">“Allow once”, “Always”, and “Reject” still appear whenever an individual approval is requested.</div>
-        <div class="modal-error" id="approvalPolicyError" hidden></div>
-        <div class="modal-actions"><button type="button" id="approvalCancelButton" class="secondary-button">Cancel</button><button type="submit" id="approvalSaveButton" class="primary-button">Save policy</button></div>
+        <p id="approvalRemoteNote" hidden>Your phone can review this level and answer individual approval requests. Change the global access level on the host PC.</p><div class="modal-error" id="approvalPolicyError" hidden></div>
+        <div class="modal-actions"><button type="button" id="approvalCancelButton" class="secondary-button">Cancel</button><button type="button" id="approvalRetryButton" class="secondary-button" hidden>Retry connection</button><button type="submit" id="approvalSaveButton" class="primary-button">Save policy</button></div>
       </form>
     </dialog>
 
@@ -544,6 +563,9 @@
 
           <section class="studio-panel" data-instruction-panel="project">
             <div class="panel-heading"><div><span>CURRENT WORKSPACE</span><h3>Project instructions</h3><p>Architecture, goals, conventions, and boundaries for only the selected project.</p></div><small id="projectCount">0 characters</small></div>
+            <label class="studio-editor-label" for="instructionProjectSelect">Project to edit</label>
+            <select id="instructionProjectSelect" aria-describedby="instructionProjectHelp"><option value="">Select a project…</option></select>
+            <p id="instructionProjectHelp">Choose any project already added to Seneschal. This changes only the rules you are editing; your current conversation stays in its project. Add new folders from Projects.</p>
             <div class="project-instruction-status" id="projectInstructionStatus"><i></i><span>Select a project to edit its instructions.</span></div>
             <label class="studio-editor-label" for="projectEditor">Project instructions</label>
             <textarea class="studio-editor" id="projectEditor" spellcheck="true" placeholder="Describe this project's purpose, structure, standards, tests, and forbidden changes."></textarea>
@@ -719,7 +741,8 @@
 
     <div class="toast-region" id="toastRegion" aria-live="polite"></div>
     <section class="ares-companion" id="aresCompanion" aria-label="Seneschal voice companion" hidden>
-      <header><button class="ares-drag" type="button" id="aresDrag" aria-label="Move Seneschal; drag or use arrow keys" title="Drag to move; arrow keys also move">Seneschal <span aria-hidden="true">⠿</span></button><button type="button" id="aresMinimize" aria-label="Minimize Seneschal" aria-expanded="true" aria-controls="aresCanvas">−</button><button type="button" id="aresMaximize" aria-label="Maximize Seneschal" aria-pressed="false">⛶</button><button type="button" id="aresClose" aria-label="Hide Seneschal companion">×</button></header>
+      <header><button class="ares-drag" type="button" id="aresDrag" aria-label="Move Seneschal; drag or use arrow keys" title="Drag to move; arrow keys also move">Seneschal <span aria-hidden="true">⠿</span></button><button class="ares-compact-layout" type="button" id="aresCompactLayout" popovertarget="aresLayoutPanel" aria-label="Companion layout" title="Choose sidebar, position or size">⋮</button>
+        <button type="button" id="aresMinimize" aria-label="Minimize Seneschal" aria-expanded="true" aria-controls="aresCanvas">−</button><button type="button" id="aresMaximize" aria-label="Maximize Seneschal" aria-pressed="false">⛶</button><button type="button" id="aresClose" aria-label="Hide Seneschal companion">×</button></header>
       <div class="ares-canvas" id="aresCanvas" role="img" tabindex="0" aria-label="Seneschal 3D view; drag to rotate the camera, or use arrow keys" aria-describedby="aresCameraHelp"></div>
       <p class="ares-status" id="aresStatus" role="status" aria-live="polite">Idle</p>
       <button class="ares-retry" id="aresRetry" type="button" hidden>Retry loading Seneschal</button>
@@ -730,18 +753,69 @@
         <span class="ares-audio-controls" role="group" aria-label="Companion audio controls"><button class="voice-mute-button" type="button" data-voice-mute="mic" aria-label="Mute microphone" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3M8.5 21h7"/><path class="mute-slash" d="m3 3 18 18"/></svg><span data-mute-label>Mute mic</span></button><button class="voice-mute-button" type="button" data-voice-mute="speaker" aria-label="Mute speaker" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 4 6 8H3v8h3l5 4V4Zm4 4a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/><path class="mute-slash" d="m3 3 18 18"/></svg><span data-mute-label>Mute speaker</span></button></span>
         <button class="ares-layout-button" type="button" id="aresCameraHome" aria-label="Reset Seneschal camera to front view" hidden>Front</button>
         <button class="ares-talk" type="button" id="aresTalk" hidden>Start Talk</button>
-        <button class="ares-resize" type="button" id="aresResize" aria-label="Resize Seneschal; drag or use arrow keys" title="Drag to resize; arrow keys also resize">↘</button>
+        <button class="ares-resize" type="button" id="aresResize" aria-label="Resize Seneschal; drag, use arrow keys, or click for size options" title="Drag to resize, or click for size options" aria-controls="aresLayoutPanel" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 17 10-10m-5 11 6-6m-1 7 2-2"/></svg></button>
       </footer>
       <div class="ares-layout-popup" id="aresLayoutPanel" popover="auto" role="group" aria-label="Seneschal position, size and camera">
         <p>Move Seneschal</p><div class="ares-layout-arrows"><button type="button" data-ares-move="left" aria-label="Move Seneschal left">←</button><button type="button" data-ares-move="up" aria-label="Move Seneschal up">↑</button><button type="button" data-ares-move="down" aria-label="Move Seneschal down">↓</button><button type="button" data-ares-move="right" aria-label="Move Seneschal right">→</button></div>
         <div class="ares-layout-sizes"><button type="button" data-ares-size="-1">Smaller</button><button type="button" data-ares-size="1">Larger</button></div>
-        <button class="ares-reset" type="button" id="aresDock">Dock at bottom right</button>
+        <div class="ares-layout-sizes"><button class="ares-reset" type="button" id="aresDockLeft">Left sidebar</button><button class="ares-reset" type="button" id="aresDock">Right sidebar</button></div>
         <p id="aresCameraHelp">Drag the character to rotate. Drag its header to move.</p>
         <div class="ares-layout-arrows"><button type="button" data-ares-orbit="left" aria-label="Rotate camera left">↶</button><button type="button" data-ares-orbit="up" aria-label="Rotate camera up">↑</button><button type="button" data-ares-orbit="down" aria-label="Rotate camera down">↓</button><button type="button" data-ares-orbit="right" aria-label="Rotate camera right">↷</button></div>
         <div class="ares-layout-sizes"><button type="button" id="aresCameraReset">Front view</button><button type="button" id="aresReset">Reset layout</button></div>
       </div>
     </section>
     <dialog class="ares-stage" id="aresStage" aria-label="Full-screen Seneschal voice companion"></dialog>
+    <dialog class="creator-dialog" id="creatorDialog" aria-labelledby="creatorTitle" aria-describedby="creatorIntro">
+      <header><div><h2 id="creatorTitle">Creator</h2><p id="creatorIntro">Add a feature or design your workspace. Preview changes, then save the version you want.</p></div><button id="creatorGuide" type="button">How it works</button><button id="creatorClose" type="button">Close</button></header>
+      <div class="creator-body">
+        <p id="creatorRemoteHint" hidden>Changes here apply to this workspace and your paired devices. Preview first, then install the version you want.</p>
+        <ol class="creator-steps" aria-label="Creator workflow"><li><b>1</b> Describe or choose a template</li><li><b>2</b> Try the actual preview</li><li><b>3</b> Install when it feels right</li></ol>
+        <div class="creator-target-switch" role="group" aria-label="What to customize"><button type="button" id="creatorTargetPanel" aria-pressed="true">Add a feature</button><button type="button" id="creatorTargetWorkspace" aria-pressed="false">Design workspace</button></div>
+        <div id="creatorAuthor" class="creator-grid">
+          <section>
+            <div class="creator-model-section"><label for="creatorModelSearch">Find a model</label><div class="creator-model-search"><input id="creatorModelSearch" type="search" placeholder="Search model or provider…" autocomplete="off" aria-controls="creatorModel" aria-describedby="creatorModelResults"><button id="creatorModelSearchClear" type="button" hidden>Clear search</button></div><p id="creatorModelResults" role="status" aria-live="polite"></p><label for="creatorModel">Creator model</label><select id="creatorModel" aria-describedby="creatorModelHint"><option value="">Use current chat model</option></select><p id="creatorModelHint">Choose a model just for Creator. Your chat model stays unchanged.</p></div>
+            <div class="creator-draft-mode"><span id="creatorDraftMode">New panel</span><button id="creatorNew" type="button">New panel</button></div>
+            <label for="creatorRequest" id="creatorRequestLabel">Describe your feature</label><textarea id="creatorRequest" maxlength="4000" placeholder="A calculator with unit conversion in my left sidebar…" aria-describedby="creatorCapabilities"></textarea>
+            <p id="creatorCapabilities">Build calculators, unit converters, notes, checklists, focus timers, counters, forms, tables and text panels. Only your description and panel document are sent to the chosen model.</p>
+            <label class="creator-placement" for="creatorPlacement">Install in<select id="creatorPlacement"><option value="left">Left sidebar</option><option value="right" selected>Right sidebar</option><option value="home">Home screen</option><option value="chat">Above messages</option><option value="composer">Above input</option><option value="page">Full workspace page</option><option value="toolbar">Workspace navigation</option></select></label>
+            <div class="creator-actions"><button id="creatorGenerate" class="creator-primary" type="button">Create preview</button><button id="creatorCancel" type="button" hidden>Cancel generation</button></div><div class="creator-template-row"><label for="creatorTemplate">Start without a model</label><select id="creatorTemplate"><option value="focus">Notes &amp; Focus</option><option value="calculator">Calculator &amp; Conversion</option><option value="tracker">Daily Tracker</option><option value="reference">Reference Board</option></select><button id="creatorSample" type="button">Try template</button></div>
+            <section id="workspaceDesignFields" hidden>
+              <p>Arrange the whole workspace. Preview on screen before saving. Ctrl+Shift+0 resets the layout; ?layout=default opens the default layout for recovery.</p>
+              <label>Starting layout<select id="workspacePreset"><option value="balanced">Balanced</option><option value="focus">Focus</option><option value="studio">Studio</option></select></label>
+              <details open><summary>Space &amp; style</summary><div class="workspace-fields-grid">
+              <label>Left sidebar width<input type="number" min="240" max="380" data-workspace-field="leftWidth"></label><label>Right sidebar width<input type="number" min="260" max="440" data-workspace-field="rightWidth"></label><label>Content width<input type="number" min="600" max="1440" data-workspace-field="contentWidth"></label>
+              <label>Spacing<select data-workspace-field="density"><option value="compact">Compact</option><option value="comfortable">Comfortable</option><option value="spacious">Spacious</option></select></label>
+              <label>Typography<select data-workspace-field="font"><option value="atelier">Atelier · serif headings</option><option value="modern">Modern · sans headings</option></select></label><label>Corner softness<input type="number" min="4" max="20" data-workspace-field="radius"></label>
+              <label>Accent<input type="color" data-workspace-field="accent"></label><label>Night base<input type="color" data-workspace-field="nightBase"></label><label>Day base<input type="color" data-workspace-field="dayBase"></label></div></details>
+              <details><summary>Home screen</summary><label>Title (blank follows Day/Night)<input type="text" maxlength="80" data-workspace-field="homeTitle"></label><label>Welcome line<input type="text" maxlength="120" data-workspace-field="homeTagline"></label><label>Introduction<textarea maxlength="500" data-workspace-field="homeDescription"></textarea></label></details>
+              <details><summary>Sections &amp; visibility</summary><div class="workspace-visibility">
+              <label><input type="checkbox" data-workspace-field="showSearch">Header search</label><label><input type="checkbox" data-workspace-field="showQuickCards">Home shortcuts</label><label><input type="checkbox" data-workspace-field="showProjects">Projects</label><label><input type="checkbox" data-workspace-field="showPinned">Pinned sessions</label><label><input type="checkbox" data-workspace-field="showSessions">Sessions</label><label><input type="checkbox" data-workspace-field="showPulse">Workspace pulse</label>
+              <label><input type="checkbox" data-workspace-section="tools">Active tools</label><label><input type="checkbox" data-workspace-section="browser">Agent browser</label><label><input type="checkbox" data-workspace-section="creative">Creative bridge</label><label><input type="checkbox" data-workspace-section="code">Code workspace</label><label><input type="checkbox" data-workspace-section="paid">Paid API guard summary</label><label><input type="checkbox" data-workspace-section="providers">Providers</label><label><input type="checkbox" data-workspace-section="log">Protocol log</label></div><p>Approvals, Send, Stop and recovery controls remain reachable.</p></details>
+              <details><summary>Section order</summary><h4>Left sidebar</h4><div id="workspaceLeftOrder"></div><h4>Right sidebar tools</h4><div id="workspaceRightOrder"></div><label>Companion and pulse<select data-workspace-field="companionOrder"><option value="mascot-first">Mascot, then pulse</option><option value="pulse-first">Pulse, then mascot</option></select></label></details>
+              <div class="creator-actions"><button type="button" id="workspaceReview" class="creator-primary">Review workspace design</button><button type="button" id="workspaceUseDefault">Use default settings</button></div>
+            </section>
+            <details><summary>Advanced: panel document</summary><label class="sr-only" for="creatorSource">Extension document</label><textarea id="creatorSource" spellcheck="false" maxlength="60000" data-no-i18n></textarea></details>
+            <div class="creator-actions"><button id="creatorValidate" type="button">Validate preview</button><button id="creatorInstall" class="creator-primary" type="button" disabled>Install this version</button></div>
+            <p>Local panel data only. Extensions cannot read chats, files, provider keys or the microphone. External integrations, arbitrary app changes and executable plugins are not supported. The capability list above shows what you can build.</p>
+          </section>
+          <section><h3>Preview</h3><div id="creatorPreview"><p>Choose a template for an instant preview, or describe your own panel. Nothing is installed until you choose Install.</p></div></section>
+        </div>
+        <p id="creatorStatus" role="status" aria-live="polite"></p>
+        <section id="creatorManagement" tabindex="-1" aria-labelledby="creatorManagementTitle"><div class="creator-actions"><h3 id="creatorManagementTitle">Your features &amp; designs</h3><button id="creatorRefresh" type="button">Refresh list</button></div><label for="creatorFeatureSearch">Find an installed feature<input id="creatorFeatureSearch" type="search" placeholder="Search by name or location…" autocomplete="off" aria-controls="creatorInstalled"></label><p>Open to use it. Edit to change it. Hide keeps its saved data; Delete removes it.</p><div id="creatorInstalled"></div></section>
+        <p>Panels are saved on this PC and shared with your paired devices. Keep up to five versions; restore a version from the list above.</p>
+      </div>
+    </dialog>
+    <dialog class="creator-dialog" id="creatorViewer" aria-label="Your extension panel"><header><div><h2>Your panel</h2></div><button type="button" id="creatorViewerEdit">Edit feature</button><button type="button" id="creatorViewerDelete" class="creator-delete">Delete feature</button><button type="button" id="creatorViewerClose">Close</button></header><p id="creatorViewerStatus" role="status" aria-live="polite"></p><div id="creatorViewerBody" class="creator-body"></div></dialog>
+    <section id="workspaceQuickPanel" class="workspace-quick-panel" data-inline-help popover="auto" role="region" aria-labelledby="workspaceQuickTitle"><header><h2 id="workspaceQuickTitle">Workspace</h2><button type="button" id="workspaceQuickClose" aria-label="Close Workspace menu">×</button></header><p>Available here while you work. Your chat stays open.</p><button type="button" id="workspaceCreateFeature"><span aria-hidden="true">✦</span><span><strong>Add a feature</strong><small>Describe it or try a template</small></span></button><button type="button" id="workspaceManageFeatures"><span aria-hidden="true">▦</span><span><strong>Manage features</strong><small>Open, edit, hide or delete your tools</small></span></button><button type="button" id="workspaceManageAccess"><span aria-hidden="true">◇</span><span><strong>Manage access</strong><small>Approvals and access levels</small></span></button><button type="button" id="workspaceQuickGuide"><span aria-hidden="true">?</span><span><strong>Help &amp; guides</strong><small>Short answers while you work</small></span></button></section>
+    <dialog class="workspace-utility-dialog" id="creatorDeleteDialog" aria-labelledby="creatorDeleteTitle" aria-describedby="creatorDeleteExplanation"><header><h2 id="creatorDeleteTitle">Delete feature?</h2></header><p id="creatorDeleteName" data-no-i18n></p><p id="creatorDeleteExplanation">This removes the feature, its saved inputs and version history. Your chats, files and other features stay intact. To keep its data, choose Cancel and use Hide instead.</p><p id="creatorDeleteError" role="alert" hidden></p><div class="utility-actions"><button type="button" id="creatorDeleteCancel" autofocus>Cancel</button><button type="button" id="creatorDeleteConfirm" class="creator-delete">Delete feature</button></div></dialog>
+    <dialog class="workspace-utility-dialog" id="panelSizesDialog" aria-labelledby="panelSizesTitle"><header><h2 id="panelSizesTitle">Panel sizes</h2><button type="button" id="panelSizesClose">Done</button></header><p>Drag a sidebar’s inner edge or use these sliders. Your choice is saved on this device and adapts to smaller screens.</p><label for="leftPanelWidth">Left sidebar <output id="leftPanelWidthValue" for="leftPanelWidth"></output></label><input id="leftPanelWidth" type="range" min="220" max="380" step="1"><label for="rightPanelWidth">Right sidebar <output id="rightPanelWidthValue" for="rightPanelWidth"></output></label><input id="rightPanelWidth" type="range" min="260" max="440" step="1"><p>On an edge handle, use ← / → to resize, Shift for a bigger step, Home to reset, or Escape to cancel a drag.</p><button type="button" id="panelSizesReset">Reset panel sizes</button><p id="panelSizesStatus" role="status"></p></dialog>
+    <dialog class="guide-dialog" id="guideDialog" aria-labelledby="guideTitle"><header><div><small>SENESCHAL FIELD GUIDE</small><h2 id="guideTitle">Make it yours.</h2><p>Short, practical answers. No model calls.</p></div><button id="guideClose" type="button">Close</button></header><label class="guide-search" for="guideSearch">Find a feature<input id="guideSearch" type="search" placeholder="Try timers, voice or permissions…"></label><div class="guide-layout"><nav id="guideTopics" aria-label="Guide topics"></nav><article id="guideArticle" tabindex="0"></article></div></dialog>
+    <script src="/workspace/extensions-schema.js" defer></script>
+    <script src="/workspace/workspace-layout.js" defer></script>
+    <script src="/workspace/workspace-controls.js" defer></script>
+    <script src="/workspace/creator.js" defer></script>
+    <script src="/workspace/guide.js" defer></script>
+    <script src="/workspace/appearance.js" defer></script>
     <script src="/workspace/ares.js" defer></script>
     <script src="/workspace/questions.js" defer></script>
     <script src="/workspace/nvidia-speech.js" defer></script>

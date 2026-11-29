@@ -43,7 +43,13 @@ test('disabled actions keep their explanation and add an availability note', () 
 
 test('section headings explain the feature, not just repeat the heading label', () => {
   for (const [key, expected] of [['permissions', /explicit decision/], ['tools', /automatically approved/], ['budget', /provider too/], ['pulse', /not your remaining/]]) {
-    const node = control('', ['.block-title']); node.closest = () => ({ dataset: { inspectorSection: key } });
+    const node = control('', ['.block-title']); node.closest = selector => selector === '[data-inspector-section]' ? ({ dataset: { inspectorSection: key } }) : null;
     assert.match(help.describe(node), expected);
   }
+});
+
+
+test('menus with inline explanations keep their specific copy without generic floating help',()=>{
+  const item=control('workspaceManageAccess',['button']);item.closest=selector=>selector==='[data-inline-help]'?{}:null;item.querySelector=selector=>selector==='small'?{textContent:'Approvals and access levels'}:null;
+  assert.equal(help.describe(item),'Approvals and access levels');
 });

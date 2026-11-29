@@ -18,6 +18,6 @@ From the Seneschal App folder, run:
 node scripts/sync-afterlight-wallpapers.cjs "C:/path/to/Afterlight/web"
 ```
 
-The argument points to the folder containing `scene.js` and `worlds.js`. Alternatively, set `SENESCHAL_AFTERLIGHT_SOURCE`. A source folder is required; no developer-specific path is assumed. Sync is mechanical and offline, never modifies Afterlight, and records source-file SHA-256 hashes. Changed source structure stops the sync for review.
+The argument points to the folder containing `scene.js` and `worlds.js`; omission uses the original local development path. Sync is mechanical and offline, never modifies Afterlight, and records source-file SHA-256 hashes. Changed source structure stops the sync for review.
 
 `tests/afterlight-renderer.test.cjs` verifies 15 exact raster comparisons plus scheduling, pause handling, isolation and disposal using `@napi-rs/canvas`.

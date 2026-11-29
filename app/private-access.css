@@ -13,6 +13,9 @@ body:has(> .remote-host-bar) > .app-shell { height: calc(100% - var(--remote-bar
 .remote-pair-card label { font-weight: 600; margin-top: 6px; }
 .remote-pair-card input { box-sizing: border-box; min-width: 0; width: 100%; padding: 12px; border: 1px solid #516974; border-radius: 8px; background: #09131b; color: #e3ecef; font: inherit; }
 .remote-pair-card #code { font-family: ui-monospace, monospace; letter-spacing: .04em; }
+.remote-pair-card .remote-remember { display: flex; align-items: center; gap: 10px; }
+.remote-pair-card .remote-remember input { width: 22px; height: 22px; flex: none; accent-color: #72e8dc; }
+.remote-pair-card #remember-help { font-size: 13px; }
 .remote-pair-card #code-help, .remote-pair-card > p:last-child { font-size: 13px; }
 .remote-pair-card #pair-error { border-left: 3px solid #ffb5a9; padding-left: 12px; color: #ffb5a9; }
 .remote-pair-card button { padding: 12px 18px; min-height: 46px; border: 0; border-radius: 8px; background: #72e8dc; color: #082424; font: inherit; font-weight: 700; cursor: pointer; }

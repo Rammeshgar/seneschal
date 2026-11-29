@@ -13,13 +13,15 @@ try {
     try { & $reaInstaller -InstallDirectory $root *>> $runLog }
     catch { Add-Content -Encoding utf8 -LiteralPath $runLog -Value "REA skill installation deferred: $($_.Exception.Message)" }
   }
-  $node = Get-Command node.exe -ErrorAction Stop
+  . (Join-Path $PSScriptRoot 'setup-prerequisites.ps1')
+  $settings = Read-SeneschalSettings $root
+  $node = Resolve-SeneschalNode $settings.nodeExecutable
   Push-Location $root
   try {
     # PowerShell 5.1 treats native stderr warnings as errors; use the exit code.
     $ErrorActionPreference = 'Continue'
     try {
-      & $node.Source (Join-Path $root 'server.js') *>> $runLog
+      & $node (Join-Path $root 'server.js') *>> $runLog
       $exitCode = $LASTEXITCODE
     } finally { $ErrorActionPreference = 'Stop' }
   } finally {

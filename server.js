@@ -8,6 +8,7 @@ const os = require("os");
 const path = require("path");
 const crypto = require("crypto");
 const { spawn } = require("child_process");
+const { quoteShell, openCodeCommand } = require("./scripts/opencode-location.cjs");
 const { launchRuntime: moliLaunchRuntime, launchConfig: moliLaunchConfig } = require("./scripts/moli-mcp.cjs");
 
 const host = "127.0.0.1";
@@ -26,6 +27,8 @@ const wslDistribution = process.env.SENESCHAL_WSL_DISTRO || process.env.DIGITAL_
 const inferredLinuxUser = String(process.env.USERNAME || "user").toLowerCase();
 const wslLinuxHome = process.env.SENESCHAL_WSL_HOME || process.env.DIGITAL_SERVANT_WSL_HOME || localSettings.wslLinuxHome || `/home/${inferredLinuxUser}`;
 const launchDirectory = process.env.SENESCHAL_PROJECTS || process.env.DIGITAL_SERVANT_PROJECTS || localSettings.launchDirectory || `${wslLinuxHome}/projects`;
+const openCodeExecutable = localSettings.openCodeExecutable;
+const openCode = openCodeCommand(openCodeExecutable);
 const backups = require('./scripts/backup-manager.cjs').createBackupManager({ root: installDirectory, distribution: wslDistribution, linuxHome: wslLinuxHome });
 const blenderRoot = "C:\\Program Files\\Blender Foundation";
 const detectedBlender = fs.existsSync(blenderRoot)
@@ -93,7 +96,17 @@ function refreshVsCodeConnection() {
   return connectionFile;
 }
 
+const extensions = require('./scripts/extensions-manager.cjs').createExtensions({ directory: path.join(dataDirectory, 'extensions') });
 const staticFiles = new Map([
+  ['/workspace/workspace-controls.js', ['workspace-controls.js', 'application/javascript; charset=utf-8']],
+  ['/workspace/workspace-controls.css', ['workspace-controls.css', 'text/css; charset=utf-8']],
+  ['/workspace/appearance.js', ['appearance.js', 'application/javascript; charset=utf-8']],
+  ['/workspace/extensions-schema.js', ['extensions-schema.js', 'application/javascript; charset=utf-8']],
+  ['/workspace/workspace-layout.js', ['workspace-layout.js', 'application/javascript; charset=utf-8']],
+  ['/workspace/workspace-layout.css', ['workspace-layout.css', 'text/css; charset=utf-8']],
+  ['/workspace/guide.js', ['guide.js', 'application/javascript; charset=utf-8']],
+  ['/workspace/creator.js', ['creator.js', 'application/javascript; charset=utf-8']],
+  ['/workspace/creator.css', ['creator.css', 'text/css; charset=utf-8']],
   ["/", ["index.html", "text/html; charset=utf-8"]],
   ["/index.html", ["index.html", "text/html; charset=utf-8"]],
   ["/workspace/styles.css", ["styles.css", "text/css; charset=utf-8"]],
@@ -265,7 +278,7 @@ function startUpstream() {
   }
   upstream = spawn(
     "wsl.exe",
-    ["-d", wslDistribution, "--", "bash", "-ic", `mkdir -p '${launchDirectory}' && cd '${launchDirectory}' && exec opencode serve --hostname ${host} --port ${upstreamPort}`],
+    ["-d", wslDistribution, "--", "bash", "-ic", `mkdir -p ${quoteShell(launchDirectory)} && cd ${quoteShell(launchDirectory)} && exec ${openCode} serve --hostname ${host} --port ${upstreamPort}`],
     {
       stdio: "inherit",
       windowsHide: true,
@@ -915,7 +928,7 @@ function openInVsCode(body = {}) {
 }
 
 function usageEstimate(callback) {
-  runCommand("wsl.exe", ["-d", wslDistribution, "--", "bash", "-ic", "opencode stats --days 30"], (error, stdout = "") => {
+  runCommand("wsl.exe", ["-d", wslDistribution, "--", "bash", "-ic", `${openCode} stats --days 30`], (error, stdout = "") => {
     if (error) return callback({ budget: 10, cost: null, percent: null, note: "Usage estimate is temporarily unavailable." });
     const clean = stdout.replace(/\x1b\[[0-9;]*m/g, "");
     const match = clean.match(/Total Cost\s+\$([0-9]+(?:\.[0-9]+)?)/i) || clean.match(/\$([0-9]+(?:\.[0-9]+)?)/);
@@ -1011,21 +1024,37 @@ function restartPlaywrightBridge(directory, callback) {
 
 const activity = require('./scripts/activity-server').createActivity({ root: installDirectory, distribution: wslDistribution, linuxHome: wslLinuxHome });
 const { createActivityStartup, localPreferenceBoundary } = require('./scripts/activity-server');
+const writeProjectDeskFeed = require('./scripts/project-desk-feed.cjs').createDeskFeed(dataDirectory);
+const projectDeskUsage = require('./scripts/project-desk-usage.cjs').createDeskUsage(dataDirectory,activity);
 const agenttrailMap = require('./scripts/agenttrail-map-bridge.cjs').createAgenttrailMap({root:installDirectory,dataDirectory});
+let projectDeskUsageTimer;
 const activityStartup = createActivityStartup({ root: installDirectory, start: options => activity.start(options) });
-const maintenance = require('./scripts/maintenance-server').createMaintenance({ root: installDirectory, distribution: wslDistribution, linuxHome: wslLinuxHome, shutdown, activity });
+const maintenance = require('./scripts/maintenance-server').createMaintenance({ root: installDirectory, distribution: wslDistribution, linuxHome: wslLinuxHome, openCodeExecutable, shutdown, activity });
 const phoneAccess = require('./scripts/phone-access-control.cjs').createPhoneAccessControl({ port: publicPort });
 const nvidiaSpeech = require('./scripts/nvidia-speech.cjs').createNvidiaSpeech({ authFile: path.win32.join(wslHome, '.local', 'share', 'opencode', 'auth.json') });
 
 function handleWorkspaceEndpoint(request, response, pathname) {
-  if (pathname === '/workspace/agenttrail-map') {
+  // Remains behind the existing authenticated workspace router. In addition,
+  // require the same PC-local, same-origin JSON boundary as Activity settings.
+  if (pathname === '/workspace/project-desk/agenttrail') {
     try { localPreferenceBoundary(request, publicPort); }
     catch(error){ return json(response,error.statusCode||403,{error:'PC-local map only.'}); }
-    if(request.method==='GET'){void agenttrailMap.status().then(result=>json(response,200,result),()=>json(response,503,{error:'Map unavailable.'}));return true;}
-    if(request.method!=='POST')return json(response,405,{error:'Method not allowed.'});
-    readJsonBody(request,(error,body)=>{if(error||!body||typeof body!=='object'||Array.isArray(body))return json(response,400,{error:'Invalid map event summary.'});agenttrailMap.submit(body);return json(response,200,{ok:true});});
+    if(request.method!=='GET')return json(response,405,{error:'Method not allowed.'});
+    void agenttrailMap.status().then(result=>json(response,200,result),()=>json(response,503,{error:'Map unavailable.'}));
     return true;
   }
+  if (pathname === '/workspace/project-desk/summary') {
+    try { localPreferenceBoundary(request, publicPort); }
+    catch (error) { json(response, error.statusCode || 403, { error: 'PC-local Activity summary only.' }); return true; }
+    if (request.method !== 'POST') return json(response, 405, { error: 'Method not allowed.' });
+    readJsonBody(request, (error, body) => {
+      if (error || !body || typeof body!=='object' || Array.isArray(body)) return json(response,400,{error:'Invalid activity summary.'});
+      try { const result=writeProjectDeskFeed(body); agenttrailMap.submit(body); return json(response,200,result); }
+      catch { return json(response,503,{error:'Local activity summary could not be saved.'}); }
+    });
+    return true;
+  }
+  if (extensions.handle(request, response, pathname, json)) return true;
   if (nvidiaSpeech.handle(request, response, pathname, json)) return true;
   if (pathname === '/workspace/phone-access' || pathname.startsWith('/workspace/phone-access/')) {
     phoneAccess.handle(request, (status, result) => json(response, status, result));
@@ -1336,10 +1365,21 @@ function startCustomProxy() {
     proxyUpgrade(request, socket, head, true);
   });
   proxy.once("listening", () => {
-    void activityStartup.run();
+    void agenttrailMap.start();
+    void (async()=>{
+      await activityStartup.run();
+      // One-time user-approved start of an already-installed local history
+      // service. No package download and no change to the startup preference.
+      const requestFile=path.join(dataDirectory,'project-desk-start-history-once.txt');
+      try{if(fs.existsSync(requestFile)&&fs.readFileSync(requestFile,'utf8').trim()==='start-existing-local-history'){
+        fs.renameSync(requestFile,requestFile+'.used');
+        await activity.start({allowInstall:false});
+      }}catch{}
+      await projectDeskUsage.refresh();
+    })();
+    projectDeskUsageTimer=setInterval(()=>void projectDeskUsage.refresh(),120000);
     startClassicProxy();
     openWorkspace();
-    void agenttrailMap.start();
   });
   listenWithRetry(proxy, publicPort, "Workspace");
 }
@@ -1405,6 +1445,7 @@ function startServers() {
 function shutdown(code = 0) {
   if (shuttingDown) return;
   shuttingDown = true;
+  clearInterval(projectDeskUsageTimer);
   agenttrailMap.dispose();
   phoneAccess.dispose();
   proxy?.close();

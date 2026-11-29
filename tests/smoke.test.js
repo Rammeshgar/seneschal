@@ -341,7 +341,9 @@ test("temporary port overlap retries instead of crashing", () => {
   assert.match(server, /function listenWithRetry/);
   assert.match(server, /retries < 40/);
   assert.match(server, /setTimeout\(\(\) => server\.listen\(port, host\), 250\)/);
-  assert.match(server, /proxy\.once\("listening", \(\) => \{\s*void activityStartup\.run\(\);\s*startClassicProxy\(\);\s*openWorkspace\(\);/);
+  const listening = server.slice(server.indexOf('proxy.once("listening"'), server.indexOf('listenWithRetry(proxy, publicPort'));
+  assert.match(listening, /activityStartup\.run\(\)/);
+  assert.match(listening, /startClassicProxy\(\);\s*openWorkspace\(\);/);
 });
 
 test("workspace avoids the legacy 4096 and 4098 port conflict", () => {

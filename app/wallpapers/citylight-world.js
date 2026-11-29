@@ -5,6 +5,7 @@
   'use strict';
   const W = 480, H = 270;
   const palettes = {
+    daylight: { daylight:true, sky:'#69918d', lower:'#cab691', haze:'#c3c6a9', far:'#7c9885', mid:'#557563', face:'#6e896f', side:'#3d5a4c', ink:'#2b473d', edge:'#96aa86', stone:'#bec2a0', green:'#bfd2a2', warm:'#c5ab75', hot:'#f4ddb0', red:'#b18b65', moon:'#e0ba77', moonLight:'#ffe3a4', road:'#526c58' },
     nocturne: { sky: '#0c1212', lower: '#23332a', haze: '#65776a', far: '#293a31', mid: '#1e2c25', face: '#27382e', side: '#16231d', ink: '#101b17', edge: '#465b4c', stone: '#627363', green: '#91ac92', warm: '#bb965d', hot: '#dfc69b', red: '#ad7250', moon: '#a1714c', moonLight: '#bc8c5e', road: '#18231d' },
     ember: { sky: '#201815', lower: '#4d3e2b', haze: '#9a8970', far: '#514a36', mid: '#38382a', face: '#484330', side: '#292e24', ink: '#1d251e', edge: '#71674a', stone: '#9a8a65', green: '#b6be8b', warm: '#d6ac70', hot: '#f1d39d', red: '#bf8057', moon: '#bd8350', moonLight: '#dbad6f', road: '#2d3023' },
     sakura: { sky: '#211d23', lower: '#42463c', haze: '#939081', far: '#454b40', mid: '#333a32', face: '#444a3b', side: '#282f29', ink: '#1b2520', edge: '#6f7461', stone: '#9c9e86', green: '#b4c6a7', warm: '#c6a283', hot: '#e9d1b0', red: '#b68278', moon: '#b38b78', moonLight: '#d2ad8f', road: '#2c332b' }
@@ -83,11 +84,15 @@
   function sky(ctx, q, c) {
     const random = rng(61643);
     for (let y = 0; y < H; y++) q.pixel(0, y, mix(c.sky, c.lower, Math.pow(Math.min(1, y / 181), 2)), W);
-    for (let i = 0; i < 93; i++) {
+    for (let i = 0; i < (c.daylight ? 0 : 93); i++) {
       const x = Math.floor(random() * W), y = Math.floor(random() * 119);
       q.pixel(x, y, i % 13 === 0 ? c.stone : mix(c.sky, c.haze, .54));
       if (i % 31 === 0) q.pixel(x + 1, y, mix(c.sky, c.haze, .25));
     }
+    if(c.daylight){
+      const cx=106,cy=62,r=27;q.glow(cx,cy,47,43,'#ffe4a8',.09);
+      for(let y=-r;y<=r;y++){const span=Math.floor(Math.sqrt(r*r-y*y));q.pixel(cx-span,cy+y,mix('#fff1bf','#f3bd65',(y+r)/(r*2)*.65),span*2+1);}
+    }else{
     // The unusually large copper disc is the original scene's signature.
     const cx = 106, cy = 74, r = 49;
     q.glow(cx, cy, r + 12, r + 8, c.moon, .10);
@@ -99,6 +104,7 @@
         const grain = ((x * 13 + y * 7) & 15) === 0 ? .045 : 0;
         q.pixel(cx + x, cy + y, mix(c.moon, c.moonLight, Math.min(1, centre * .76 + grain)));
       }
+    }
     }
     // Long, almost invisible cloud filaments keep the sky spacious.
     ctx.globalAlpha = .15; q.pixel(57, 94, c.haze, 101); q.pixel(33, 96, c.haze, 156);

@@ -162,6 +162,10 @@
     }
   }
   constrain();
+  const logout = document.querySelector('form[action="/remote/logout"]');
+  logout?.addEventListener('submit', event => {
+    if (!confirm('Sign out and forget this browser? You will need a new pairing code. To stay paired, close the tab instead.')) event.preventDefault();
+  });
   // UI hints only. The gateway independently denies PC-only requests.
   const observer = new MutationObserver(constrain); observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['disabled', 'href'] });
   let timer;
@@ -190,17 +194,40 @@
       if (typeof ResizeObserver === 'function') { const sizes = new ResizeObserver(measure); sizes.observe(notice); addEventListener('pagehide', event => { if (!event.persisted) sizes.disconnect(); }); }
     } finally { clearTimeout(timeout); }
   }
-  fetch('/remote/status', { credentials: 'same-origin', cache: 'no-store' }).then(async response => {
-    if (!response.ok) { location.replace('/remote/pair'); return; }
-    const status = await response.json();
-    diagnoseLoading().catch(() => {});
-    timer = setTimeout(() => location.replace('/remote/pair'), Math.max(0, status.expiresAt - Date.now()));
-    const bar = document.querySelector('.remote-host-bar');
-    if (bar) bar.title = `This browser expires at ${new Date(status.expiresAt).toLocaleString()}. Files and tools belong to the PC, not this phone.`;
-  }).catch(() => { /* A dropped connection must never resubmit a task. */ });
-  const heartbeat = setInterval(() => fetch('/remote/status', { cache: 'no-store' }).then(response => {
-    if (response.status === 401 || response.status === 403) location.replace('/remote/pair');
-  }).catch(() => {}), 30000);
+  // The server decides expiry. A phone clock skew, sleep or temporary 502 must
+  // never discard a draft or be mistaken for a revoked pairing.
+  let checking = false, initialDiagnosis = false;
+  async function checkPairing() {
+    if (checking || document.hidden || navigator.onLine === false) return;
+    checking = true;
+    const controller = new AbortController(), timeout = setTimeout(() => controller.abort(), 10000);
+    try {
+      const response = await fetch('/remote/status', { credentials: 'same-origin', cache: 'no-store', signal: controller.signal });
+      if (response.status === 401) {
+        if (!document.getElementById('remotePairingNotice')) {
+          const notice = document.createElement('p'); notice.id = 'remotePairingNotice'; notice.className = 'remote-load-status'; notice.setAttribute('role', 'alert');
+          notice.append('This browser’s pairing could not be verified. Copy any unsent draft before reconnecting. ');
+          const link = document.createElement('a'); link.href = '/remote/pair'; link.textContent = 'Reconnect this browser'; notice.append(link);
+          document.querySelector('.remote-host-bar')?.after(notice);
+          const measure = () => document.documentElement.style.setProperty('--remote-status-height', `${notice.getBoundingClientRect().height}px`);
+          measure();
+          if (typeof ResizeObserver === 'function') { const sizes = new ResizeObserver(measure); sizes.observe(notice); addEventListener('pagehide', event => { if (!event.persisted) sizes.disconnect(); }); }
+        }
+        return;
+      }
+      if (!response.ok) return;
+      const status = await response.json();
+      const bar = document.querySelector('.remote-host-bar');
+      if (bar) bar.title = `This browser expires at ${new Date(status.expiresAt).toLocaleString()}. Files and tools belong to the PC, not this phone.`;
+      if (!initialDiagnosis) { initialDiagnosis = true; diagnoseLoading().catch(() => {}); }
+    } catch { /* Connection recovery is read-only; never resubmit a task. */ }
+    finally { clearTimeout(timeout); checking = false; }
+  }
+  void checkPairing();
+  const heartbeat = setInterval(checkPairing, 30000);
+  addEventListener('online', checkPairing);
+  addEventListener('pageshow', checkPairing);
+  document.addEventListener('visibilitychange', checkPairing);
   // A cached Back/Forward return keeps the same controls; only a final exit tears them down.
-  addEventListener('pagehide', event => { if (event.persisted) return; clearInterval(heartbeat); clearTimeout(timer); observer.disconnect(); cleanupNavigation(); cleanupInspector(); diagnosticsController.abort(); });
+  addEventListener('pagehide', event => { if (event.persisted) return; clearInterval(heartbeat); clearTimeout(timer); removeEventListener('online', checkPairing); removeEventListener('pageshow', checkPairing); document.removeEventListener('visibilitychange', checkPairing); observer.disconnect(); cleanupNavigation(); cleanupInspector(); diagnosticsController.abort(); });
 })();

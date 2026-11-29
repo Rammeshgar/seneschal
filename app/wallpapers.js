@@ -42,23 +42,23 @@
     let prefs = normalize(read(KEY, null)), selected = 'orbit', legacy = null, afterlight = null;
     let raf = 0, lastFrame = -Infinity, time = 19, previous = 0, destroyed = false, returnFocus = null;
     let rotationTimer = 0, remaining = prefs.minutes * 60, rotationStamp = 0, previewFromGallery = false;
-    let renders = 0, lastError = '', transientUntil = 0, initialized = false;
+    let renders = 0, lastError = '', transientUntil = 0, initialized = false, appearance = null;
     let showSpots = false, hoveredAction = '', lastAction = '';
     const reduced = root.matchMedia('(prefers-reduced-motion: reduce)');
     const cleanups = [], anchor = doc.createComment('Seneschal atmosphere canvas');
     canvas.before(anchor);
     canvas.width = 960; canvas.height = 540;
-    const listen = (target, event, fn, options) => { target.addEventListener(event, fn, options); cleanups.push(() => target.removeEventListener(event, fn, options)); };
+    const listen = (target, event, fn, options) => { if (!target) return; target.addEventListener(event, fn, options); cleanups.push(() => target.removeEventListener(event, fn, options)); };
     const restoreFocus = () => { const target = returnFocus && (!returnFocus.getClientRects || returnFocus.getClientRects().length) ? returnFocus : find('settingsButton'); target?.focus?.(); };
     const world = () => catalog.find(w => w.id === selected);
     const pixel = () => world().kind !== 'css';
     const isPreview = () => Boolean(preview?.open);
     const conversation = () => html.dataset.sessionActive === 'true' && !isPreview();
-    const settings = () => {
+    const settings = (theme = html.dataset.theme) => {
       const p = prefs.scenes[selected] || sceneDefaults(selected);
-      return { ...p, palette: p.palette === 'auto' ? (html.dataset.theme === 'day' ? 'ember' : 'nocturne') : p.palette, quality: prefs.quality, caption: false, parallax: false, reduced: false };
+      return { ...p, palette: p.palette === 'auto' ? (theme === 'day' ? 'daylight' : 'nocturne') : p.palette, quality: prefs.quality, caption: false, parallax: false, reduced: false };
     };
-    const canAnimate = () => !destroyed && !lastError && !doc.hidden && !reduced.matches && !prefs.paused && (!gallery?.open || isPreview()) && (!conversation() || prefs.animateConversation);
+    const canAnimate = () => !destroyed && !appearance && !lastError && !doc.hidden && !reduced.matches && !prefs.paused && (!gallery?.open || isPreview()) && (!conversation() || prefs.animateConversation);
     const motionState = () => lastError ? 'error' : reduced.matches ? 'reduced' : prefs.paused ? 'paused' : doc.hidden ? 'hidden' : conversation() && !prefs.animateConversation ? 'quiet' : gallery?.open && !isPreview() ? 'gallery' : selected === 'still' ? 'still' : 'live';
     const canRotate = () => canAnimate() && pixel() && !isPreview() && prefs.rotation;
     const cancel = () => { if (raf) root.cancelAnimationFrame(raf); raf = 0; previous = 0; lastFrame = -Infinity; };
@@ -67,9 +67,72 @@
       updateStatus();
     }
     function draw() {
+      if (appearance) return;
       try { if (legacy) { legacy.draw(time, settings()); renders++; } else if (afterlight && world().kind === 'afterlight') { afterlight.renderCurrent(); renders++; } }
       catch (error) { fail(error); }
     }
+    function releaseAppearance() {
+      if (!appearance) return;
+      appearance.before.width = appearance.after.width = 1; appearance = null;
+    }
+    function appearanceFrame(progress) {
+      if (!appearance) return;
+      const now = root.performance.now();
+      if (progress > 0 && progress < 1 && now - appearance.lastFrame < 1000 / prefs.quality - .5) return;
+      appearance.lastFrame = now;
+      const ctx = canvas.getContext('2d'); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = false;
+      ctx.globalAlpha = 1; ctx.drawImage(appearance.before, 0, 0, canvas.width, canvas.height);
+      // A deterministic, uneven diagonal wave reveals cached lighting tiles.
+      // No scene rebuild per tile; one bounded, frame-limited compositor pass.
+      const size=18, columns=Math.ceil(480/size), rows=Math.ceil(270/size);
+      for(let row=0;row<rows;row++) for(let col=0;col<columns;col++) {
+        const x=col*size,y=row*size;
+        const direction=appearance.to==='day'?col/(columns-1):1-col/(columns-1);
+        const noise=((col*37+row*61+col*row*7)%101)/101;
+        const delay=.42*direction+.22*row/(rows-1)+.11*noise;
+        const local=Math.max(0,Math.min(1,(progress-delay)/.23));
+        ctx.globalAlpha=local*local*(3-2*local);
+        ctx.drawImage(appearance.after,x,y,Math.min(size,480-x),Math.min(size,270-y),x*2,y*2,Math.min(size,480-x)*2,Math.min(size,270-y)*2);
+      }
+      ctx.globalAlpha = 1;
+      if (selected === 'pixel-city' && appearance.motion) {
+        const arriving = progress >= .5, p = arriving ? (progress - .5) * 2 : progress * 2;
+        const day = (arriving ? appearance.to : appearance.from) === 'day';
+        const x = Math.round(92 + Math.sin(p * Math.PI) * 32), y = Math.round(arriving ? 110 - p * 67 : 43 + p * 67);
+        ctx.fillStyle = day ? '#ffe0a2' : '#bdd4d6';
+        for (let yy = -14; yy <= 14; yy++) for (let xx = -14; xx <= 14; xx++) {
+          if (xx * xx + yy * yy > 196 || (!day && (xx - 6) ** 2 + (yy + 4) ** 2 < 144)) continue;
+          ctx.fillRect((x + xx) * 2, (y + yy) * 2, 2, 2);
+        }
+      }
+    }
+    listen(find('atmosphereFollowTheme'), 'click', () => { if (!pixel()) return; prefs.scenes[selected].palette='auto'; save(); if(afterlight)(afterlight.setAppearance||afterlight.set)(settings()); draw(); sync(); find('atmospherePalette').value='auto'; });
+    listen(root, 'seneschal-appearance', event => {
+      const change = event.detail;
+      if (change.type === 'start') {
+        releaseAppearance();
+        const previousPalette=settings(change.from).palette;
+        // An explicit workspace Day/Night choice synchronizes the active world.
+        // Selecting a manual color story still works until the next such choice.
+        if(pixel() && (prefs.scenes[selected]||sceneDefaults(selected)).palette!=='auto') {prefs.scenes[selected].palette='auto';save();const select=find('atmospherePalette');if(select)select.value='auto';}
+        if (!pixel() || destroyed || lastError || doc.hidden || reduced.matches || prefs.paused || (gallery?.open && !isPreview()) || (prefs.scenes[selected] || sceneDefaults(selected)).palette !== 'auto') return;
+        const motion = canAnimate();
+        cancel(); afterlight?.hostPause(true); afterlight?.pause(true);
+        try {
+          const capture = (theme, palette) => {
+            const opts = { ...settings(theme), ...(palette ? {palette} : {}), celestial: !motion };
+            if (legacy) legacy.draw(time, opts);
+            else { afterlight.setAppearance?.(opts); afterlight.renderCurrent(); }
+            const image = doc.createElement('canvas'); image.width = 480; image.height = 270;
+            image.getContext('2d').drawImage(canvas, 0, 0, 480, 270); return image;
+          };
+          const before = capture(change.from,previousPalette), after = capture(change.to);
+          appearance = { before, after, from: change.from, to: change.to, motion, lastFrame: -Infinity };
+          appearanceFrame(0);
+        } catch (error) { releaseAppearance(); fail(error); }
+      } else if (change.type === 'frame') appearanceFrame(change.progress);
+      else if (change.type === 'finish') { releaseAppearance(); if(afterlight && world().kind==='afterlight')(afterlight.setAppearance||afterlight.set)(settings()); draw(); sync(); }
+    });
     function frame(now) {
       raf = 0;
       if (!legacy || !canAnimate()) { previous = 0; return; }
@@ -115,6 +178,9 @@
       const quick = find('atmosphereEnableConversation'); if (quick) quick.hidden = html.dataset.sessionActive !== 'true' || prefs.animateConversation || !pixel();
     }
     function sync() {
+      const palette=find('atmospherePalette'),follow=find('atmosphereFollowTheme');
+      if(palette && follow) {const locked=(prefs.scenes[selected]||sceneDefaults(selected)).palette!=='auto';follow.hidden=!pixel()||!locked;follow.textContent='Follow Day/Night';}
+
       if (destroyed) return;
       const running = canAnimate();
       html.dataset.motionPaused = String(!running);
@@ -133,6 +199,7 @@
     }
     function select(id, options = {}) {
       if (destroyed) return selected;
+      releaseAppearance();
       const nextWorld = catalog.find(w => w.id === id) || catalog[0];
       if (initialized && nextWorld.id === selected && !lastError) { updateControls(); sync(); return selected; }
       const changed = nextWorld.id !== selected;
@@ -220,6 +287,7 @@
       resizeHotspots();
     }
     function make(tag, className, text) { const node = doc.createElement(tag); if (className) node.className = className; if (text !== undefined) node.textContent = text; return node; }
+    function syncThumbnails(){for(const img of gallery?.querySelectorAll('[data-world-thumbnail]')||[]){const source=`/workspace/assets/wallpapers/${img.dataset.worldThumbnail}${html.dataset.theme==='day'?'-day':''}.png`;if(img.getAttribute('src')!==source)img.src=source;}}
     function buildGallery() {
       const host = find('atmosphereGallery'); if (!host) return;
       for (const group of ['Seneschal originals', 'Afterlight collection', 'Essentials']) {
@@ -227,7 +295,7 @@
         section.append(title, grid);
         for (const item of catalog.filter(w => w.group === group)) {
           const button = make('button', 'atmosphere-card'); button.type = 'button'; button.dataset.world = item.id; button.setAttribute('aria-pressed', 'false');
-          if (item.kind !== 'css') { const img = make('img'); img.src = `/workspace/assets/wallpapers/${item.id}.png`; img.alt = ''; img.loading = 'lazy'; img.width = 480; img.height = 270; button.append(img); }
+          if (item.kind !== 'css') { const img = make('img'); img.dataset.worldThumbnail=item.id; img.src = `/workspace/assets/wallpapers/${item.id}${html.dataset.theme==='day'?'-day':''}.png`; img.alt = ''; img.loading = 'lazy'; img.width = 480; img.height = 270; button.append(img); }
           else button.append(make('span', 'atmosphere-symbol', item.id === 'orbit' ? '◇' : '—'));
           const caption = make('span', 'atmosphere-card-caption'); caption.append(make('strong', '', item.name), make('small', '', item.kind === 'css' ? item.description : item.badge || 'PIXEL WORLD')); button.append(caption);
           listen(button, 'click', () => select(item.id)); grid.append(button);
@@ -331,13 +399,13 @@
     listen(root, 'pagehide', () => { cancel(); afterlight?.hostPause(true); afterlight?.pause(true); if (rotationTimer) root.clearInterval(rotationTimer); rotationTimer = 0; });
     listen(root, 'pageshow', sync);
     const observer = new root.MutationObserver(records => {
-      if (records.some(record => record.attributeName === 'data-theme')) { if (afterlight && world().kind === 'afterlight') afterlight.set(settings()); draw(); }
+      if (records.some(record => record.attributeName === 'data-theme')) { syncThumbnails(); if (!appearance && afterlight && world().kind === 'afterlight') (afterlight.setAppearance || afterlight.set)(settings()); draw(); }
       sync();
     });
     observer.observe(html, { attributes: true, attributeFilter: ['data-theme', 'data-session-active'] });
     function dispose() {
       if (destroyed) return; destroyed = true; cancel(); if (rotationTimer) root.clearInterval(rotationTimer); rotationTimer = 0;
-      observer.disconnect(); cleanups.forEach(fn => fn()); legacy?.dispose(); afterlight?.dispose();
+      releaseAppearance(); observer.disconnect(); cleanups.forEach(fn => fn()); legacy?.dispose(); afterlight?.dispose();
       if (preview?.open) { anchor.after(canvas); preview.close(); } if (gallery?.open) gallery.close(); anchor.remove();
     }
     const saved = read('atelier-motion', 'orbit'); select(saved, { notify: false });

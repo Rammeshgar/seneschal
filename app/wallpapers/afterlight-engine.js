@@ -66,7 +66,7 @@
   function validPrefs(candidate,fallback){
     const p={...fallback};for(const k of Object.keys(defaults))if(typeof candidate?.[k]===typeof defaults[k]&&(typeof candidate[k]!=='number'||Number.isFinite(candidate[k])))p[k]=candidate[k];
     if(!sceneIds.includes(p.scene))p.scene=fallback.scene;
-    if(!['nocturne','ember','sakura'].includes(p.palette))p.palette=fallback.palette;
+    if(!['nocturne','ember','sakura','daylight'].includes(p.palette))p.palette=fallback.palette;
     if(!['clear','rain','snow','mist'].includes(p.weather))p.weather=fallback.weather;
     if(![15,30,60].includes(p.quality))p.quality=fallback.quality;
     if(![1,5,10,15,30,60].includes(p.rotationMinutes))p.rotationMinutes=fallback.rotationMinutes;
@@ -84,12 +84,13 @@
       prefs=validPrefs({...sceneDefaults(saved.active),...savedWorlds[saved.active],...pickKeys(saved.shared,sharedKeys)},sceneDefaults(saved.active));
     }
   }catch{}
-  if(!['nocturne','ember','sakura'].includes(prefs.palette))prefs.palette='nocturne';
+  if(!['nocturne','ember','sakura','daylight'].includes(prefs.palette))prefs.palette='nocturne';
   if(!['clear','rain','snow','mist'].includes(prefs.weather))prefs.weather='rain';
   if(![15,30,60].includes(prefs.quality))prefs.quality=30;
   prefs.intensity=Math.max(0,Math.min(100,prefs.intensity));prefs.volume=Math.max(0,Math.min(100,prefs.volume));
   prefs.musicSensitivity=Math.max(0,Math.min(100,prefs.musicSensitivity));prefs.musicStrength=Math.max(0,Math.min(100,prefs.musicStrength));
   const themes={
+    daylight:{daylight:true,sky:['#769d9e','#b5bd9e','#edcea2'],haze:'#c7c9ac',moon:'#ffe0a2',mount:'#819d90',far:'#73958c',farEdge:'#a7bdb0',body:'#5a7f73',side:'#45695f',roof:'#91a18c',edge:'#bdc9aa',shadow:'#375f58',dark:'#254d48',water:'#77aaa4',waterDark:'#4d7d79',jade:'#3b8478',pink:'#b86f86',warm:'#c7985b',hot:'#ffeac0',room:'#b6a181',roomLight:'#d6bc84',plant:'#5f8661',plantLight:'#a6bf83',cloud:'#d3d2b3',sign:'#609985'},
     nocturne:{sky:['#0b152a','#253c53','#557078'],haze:'#698385',moon:'#d4c7a4',mount:'#304956',far:'#29414c',farEdge:'#3c5d66',body:'#1a303e',side:'#152631',roof:'#355563',edge:'#587f83',shadow:'#10222c',dark:'#0a1723',water:'#173946',waterDark:'#102431',jade:'#79c8bc',pink:'#d884a3',warm:'#efbc79',hot:'#ffe3a8',room:'#76553e',roomLight:'#bf9565',plant:'#446e65',plantLight:'#7ca083',cloud:'#71838a',sign:'#a3e3cd'},
     ember:{sky:['#211c39','#68506c','#d88b80'],haze:'#b47e89',moon:'#ffd9a2',mount:'#66566f',far:'#54445e',farEdge:'#8f6979',body:'#332b43',side:'#29253b',roof:'#695064',edge:'#ac7c83',shadow:'#212238',dark:'#151b30',water:'#56445d',waterDark:'#282b44',jade:'#91d0c4',pink:'#eba0bb',warm:'#f2ba7f',hot:'#ffe5b2',room:'#7d4a3e',roomLight:'#d6996a',plant:'#5a6b65',plantLight:'#9bab82',cloud:'#b78295',sign:'#abe4cb'},
     sakura:{sky:['#121a35','#3e4d76','#9d85a7'],haze:'#8e8aa7',moon:'#efd6cf',mount:'#4b5b7c',far:'#384967',farEdge:'#6e7e9c',body:'#22374e',side:'#1b2b42',roof:'#435c79',edge:'#6e95a3',shadow:'#18283e',dark:'#101d32',water:'#394b70',waterDark:'#1b2c49',jade:'#a1d6d3',pink:'#f0a1c6',warm:'#f0c199',hot:'#ffe6be',room:'#755164',roomLight:'#be8e8b',plant:'#4b6f70',plantLight:'#90b6a4',cloud:'#9b9bb9',sign:'#eeb7d2'}
@@ -141,12 +142,18 @@
     ctx=layers.sky.getContext('2d');ctx.clearRect(0,0,W,H);randomState=54011;stars=[];clouds=[];
     for(let y=0;y<H;y++){const f=y/355;const c=f<.52?mix(T.sky[0],T.sky[1],f/.52):mix(T.sky[1],T.sky[2],clamp((f-.52)/.48,0,1));r(0,y,W,1,c);
       if(y%2===0){ctx.globalAlpha=.035;for(let x=(y%4)*2;x<W;x+=9)dot(x,y,T.moon);ctx.globalAlpha=1;}}
+    const mx=177,my=T.daylight?92:111,rr=T.daylight?34:54;
+    if(T.daylight){
+      glow(mx,my,79,'#ffe0a2',.065);
+      ctx.globalAlpha=.12;for(let i=0;i<8;i++){const a=i*TAU/8;line(mx+Math.cos(a)*42,my+Math.sin(a)*42,mx+Math.cos(a)*48,my+Math.sin(a)*48,'#f2c675');}ctx.globalAlpha=1;
+      for(let yy=-rr;yy<=rr;yy++){const span=Math.floor(Math.sqrt(rr*rr-yy*yy));r(mx-span,my+yy,span*2+1,1,mix('#fff1bf','#f3bd65',(yy+rr)/(rr*2)*.65));}
+    }else{
     glow(180,120,104,T.moon,.045);
-    const mx=177,my=111,rr=54;
     for(let y=-rr;y<=rr;y++){let span=Math.floor(Math.sqrt(rr*rr-y*y));let c=mix(T.moon,T.sky[2],(y+rr)/(2*rr)*.55);r(mx-span,my+y,span*2+1,1,c);if((y+rr)%9===0&&y>0)r(mx-span,my+y,span*2+1,1,mix(c,T.sky[1],.3));}
     ctx.globalAlpha=.15;
-    for(let i=0;i<28;i++){let a=rand()*TAU,d=rand()*45;disk(mx+Math.cos(a)*d,my+Math.sin(a)*d,ir(1,4),T.sky[2]);}
+    for(let i=0;i<(T.daylight?0:28);i++){let a=rand()*TAU,d=rand()*45;disk(mx+Math.cos(a)*d,my+Math.sin(a)*d,ir(1,4),T.sky[2]);}
     ctx.globalAlpha=1;
+    }
     for(let i=0;i<125;i++){let x=ir(6,954),y=ir(9,190);if(Math.hypot(x-mx,y-my)>65)stars.push({x,y,p:rand()*10,b:rand()});}
     for(let i=0;i<17;i++)clouds.push({x:ir(-200,960),y:ir(45,218),w:ir(65,220),h:ir(3,12),p:rand()*10});
     // Dithered mountain silhouettes and distant valley layers.
@@ -328,7 +335,7 @@
     ctx.drawImage(layers.sky,0,0);
     const wet=prefs.weather!=='clear';
     ctx.globalAlpha=wet?.42:.75;
-    for(const s of stars){const b=.4+.6*Math.sin(t*.7+s.p)**2;ctx.globalAlpha=b*(wet?.4:.8);dot(s.x,s.y,T.moon);if(s.b>.96){dot(s.x+1,s.y,T.moon);dot(s.x,s.y+1,T.moon);}}
+    for(const s of (T.daylight?[]:stars)){const b=.4+.6*Math.sin(t*.7+s.p)**2;ctx.globalAlpha=b*(wet?.4:.8);dot(s.x,s.y,T.moon);if(s.b>.96){dot(s.x+1,s.y,T.moon);dot(s.x,s.y+1,T.moon);}}
     ctx.globalAlpha=1;
     for(const c of clouds){let x=((c.x+t*(.6+c.p*.13)+240)%(W+400))-250;ctx.globalAlpha=wet?.08:.045;r(x,c.y,c.w,c.h,T.cloud);r(x+c.w*.15,c.y-2,c.w*.65,2,T.cloud);r(x+c.w*.3,c.y+c.h,c.w*.5,2,T.cloud);}
     ctx.globalAlpha=1;
@@ -547,7 +554,8 @@
     if(old.palette!==prefs.palette||old.scene!==prefs.scene){
       const previous=makeLayer();previous.getContext('2d').drawImage(canvas,0,0);
       transition=active&&!hostPaused&&!document.hidden&&!prefs.reduced?{canvas:previous,start:performance.now()}:null;
-      pan={x:0,y:0};hoverSpot=null;nextPalette=clock+210;nextTrain=clock+18;nextWish=clock+42;bake();
+      if (!changes.preserveScene) { pan={x:0,y:0};hoverSpot=null;nextPalette=clock+210;nextTrain=clock+18;nextWish=clock+42; }
+      bake();
     }
     savedWorlds[prefs.scene]=pickKeys(prefs,worldKeys);
     try{
@@ -661,6 +669,7 @@
       hostPause:alive(value=>source.hostPause(Boolean(value))),
       renderAt:alive(seconds=>{source.pause(true);const time=Number(seconds);source.previewAt(Number.isFinite(time)?time:0);}),
       renderCurrent:alive(()=>source.renderCurrent()),
+      setAppearance:alive(changes=>source.set({palette:changes.palette,preserveScene:true})),
       effect:alive((key,point)=>source.effect(key,Number.isFinite(point?.x)&&Number.isFinite(point?.y)?{x:point.x,y:point.y}:undefined)),
       pointer:alive((x,y,click=false)=>source.worldPointer(Number.isFinite(Number(x))?Number(x):480,Number.isFinite(Number(y))?Number(y):270,Boolean(click))),
       prefs:alive(()=>source.prefs()),

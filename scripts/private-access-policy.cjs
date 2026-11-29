@@ -3,6 +3,7 @@
 const crypto = require('node:crypto');
 const COOKIE = '__Host-seneschal_remote';
 const SESSION_MS = 12 * 60 * 60 * 1000;
+const REMEMBER_MS = 30 * 24 * 60 * 60 * 1000;
 const PAIR_MS = 10 * 60 * 1000;
 const digest = value => crypto.createHash('sha256').update(value).digest('hex');
 const equal = (a, b) => {
@@ -54,6 +55,8 @@ function allowedRoute(method, pathname) {
   if (method === 'GET' && pathname === '/workspace/nvidia-speech/status') return true;
   if (method === 'POST' && /^\/workspace\/nvidia-speech\/(?:voices|transcribe|speak)$/.test(pathname)) return true;
   if (method === 'GET' && (['/', '/index.html'].includes(pathname) || /^\/workspace\/(?:styles\.css|app\.js|markdown\.js|maintenance\.js|activity\.js|activity\.css|questions\.js|questions\.css|favicon(?:\.svg|\.ico|-32\.png)|icon-192\.png)$/.test(pathname) || /^\/workspace\/assets\/[a-zA-Z0-9/_ .-]+\.(?:png|jpe?g|webp|gif|svg|mp4|webm|ico)$/.test(pathname))) return true;
+  if (method === 'GET' && ['/workspace/workspace-layout.js', '/workspace/workspace-layout.css', '/workspace/workspace-controls.js', '/workspace/workspace-controls.css', '/workspace/guide.js', '/workspace/appearance.js', '/workspace/extensions-schema.js', '/workspace/creator.js', '/workspace/creator.css', '/workspace/extensions','/workspace/extensions/revision'].includes(pathname)) return true;
+  if (method === 'POST' && ['/workspace/extensions','/workspace/extensions/data'].includes(pathname)) return true;
   const workspace = {
     '/workspace/session-projects': ['GET', 'POST'], '/workspace/approval-policy': ['GET'],
     '/workspace/instructions': ['GET'], '/workspace/blender-health': ['GET'], '/workspace/vscode': ['GET'],
@@ -84,7 +87,7 @@ function readCookie(value) {
 
 function createSessions({ state = { version: 1, sessions: [], pairing: null }, save = () => {}, now = Date.now, onRevoke = () => {} } = {}) {
   const validHash = value => /^[a-f0-9]{64}$/.test(value || '');
-  const validSession = item => item && /^[a-f0-9]{24}$/.test(item.id || '') && validHash(item.hash) && typeof item.label === 'string' && item.label.length <= 48 && Number.isSafeInteger(item.createdAt) && Number.isSafeInteger(item.expiresAt) && item.expiresAt > item.createdAt && item.expiresAt - item.createdAt <= SESSION_MS;
+  const validSession = item => item && /^[a-f0-9]{24}$/.test(item.id || '') && validHash(item.hash) && typeof item.label === 'string' && item.label.length <= 48 && Number.isSafeInteger(item.createdAt) && Number.isSafeInteger(item.expiresAt) && item.expiresAt > item.createdAt && item.expiresAt - item.createdAt <= REMEMBER_MS;
   if (state.version !== 1 || !Array.isArray(state.sessions) || state.sessions.length > 4 || !state.sessions.every(validSession) || new Set(state.sessions.map(s => s.id)).size !== state.sessions.length) throw Error('Invalid remote session store.');
   if (state.pairing !== null && (!state.pairing || !validHash(state.pairing.hash) || !Number.isSafeInteger(state.pairing.expiresAt) || !Number.isInteger(state.pairing.attempts) || state.pairing.attempts < 0 || state.pairing.attempts > 5)) throw Error('Invalid pairing store.');
   state = structuredClone(state);
@@ -102,7 +105,7 @@ function createSessions({ state = { version: 1, sessions: [], pairing: null }, s
     commit({ ...state, pairing: { hash: digest(code), expiresAt: now() + PAIR_MS, attempts: 0 } });
     return code.match(/.{4}/g).join('-');
   }
-  function pair(code, label) {
+  function pair(code, label, remember = false) {
     const pending = state.pairing;
     const normalized = String(code || '').replace(/-/g, '').toUpperCase();
     if (!healthy || !pending || pending.expiresAt <= now() || pending.attempts >= 5) throw Error('Pairing code invalid or expired. Request a new code on the PC.');
@@ -115,7 +118,7 @@ function createSessions({ state = { version: 1, sessions: [], pairing: null }, s
     const token = crypto.randomBytes(32).toString('base64url');
     const cleanLabel = String(label || 'Phone browser').replace(/[\x00-\x1f\x7f]/g, '').trim().slice(0, 48) || 'Phone browser';
     const issuedAt = now();
-    const session = { id: crypto.randomBytes(12).toString('hex'), hash: digest(token), label: cleanLabel, createdAt: issuedAt, expiresAt: issuedAt + SESSION_MS };
+    const session = { id: crypto.randomBytes(12).toString('hex'), hash: digest(token), label: cleanLabel, createdAt: issuedAt, expiresAt: issuedAt + (remember === true ? REMEMBER_MS : SESSION_MS) };
     commit({ version: 1, sessions: [...sessions, session], pairing: null });
     return { token, session };
   }
@@ -126,4 +129,4 @@ function createSessions({ state = { version: 1, sessions: [], pairing: null }, s
   return { authenticate, pairCode, pair, revoke, list: () => state.sessions.filter(s => s.expiresAt > now()).map(({ hash, ...item }) => item) };
 }
 
-module.exports = { COOKIE, SESSION_MS, PAIR_MS, digest, equal, validateConfig, requestPath, requestBoundary, allowedRoute, readCookie, createSessions };
+module.exports = { COOKIE, SESSION_MS, REMEMBER_MS, PAIR_MS, digest, equal, validateConfig, requestPath, requestBoundary, allowedRoute, readCookie, createSessions };

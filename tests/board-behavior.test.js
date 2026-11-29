@@ -5,10 +5,8 @@ const vm = require('node:vm');
 const source = fs.readFileSync(require('node:path').join(__dirname, '../app/app.js'), 'utf8');
 test('late messages cannot overwrite a different session or a newer refresh', async () => {
   const pending = [];
-  const restored = [];
   const state = { currentSessionID: 'a', messages: [] };
   const c = harness(['refreshMessages'], {
-    window: { SeneschalActivity: { restore: (id, messages) => restored.push([id, ...messages]) } },
     state, selectedSession: () => ({ id: state.currentSessionID, directory: '/project' }),
     api: () => new Promise(resolve => pending.push(resolve)),
     renderMessages() {}, renderUsage() {}, toast() {}
@@ -23,10 +21,9 @@ test('late messages cannot overwrite a different session or a newer refresh', as
   pending[3](['b-newer']); await newer;
   pending[2](['b-older']); await older;
   assert.deepEqual(state.messages, ['b-newer']);
-  assert.deepEqual(restored, [['b','b-current'], ['b','b-newer']]);
 });
 function harness(names, extras = {}) {
-  const context = vm.createContext({ crypto: require('node:crypto'), Date, state: {}, ...extras });
+  const context = vm.createContext({ crypto: require('node:crypto'), Date, state: {}, window: {}, ...extras });
   for (const name of names) {
     const match = new RegExp('^  (?:async )?function ' + name + '\\(', 'm').exec(source);
     assert.ok(match, name);
@@ -93,7 +90,7 @@ test('project assignment endpoint writes and reloads durable data', () => {
   const end = /\nfunction /.exec(tail);
   let output;
   const c = vm.createContext({ fs, path, URL, dataDirectory, host: '127.0.0.1', publicPort: 4196,
-    nvidiaSpeech: { handle: () => false },
+    nvidiaSpeech: { handle: () => false }, extensions: { handle: () => false },
     readJsonBody: (request, callback) => callback(null, request.body),
     json: (response, status, value) => { output = { status, value }; return true; },
     endpointError: (response, error) => { throw error; }

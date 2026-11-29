@@ -106,3 +106,7 @@ html[dir="rtl"] .atmosphere-card[aria-pressed="true"]::after { right: auto; inse
   .atmosphere-controls,html[dir="rtl"] .atmosphere-controls { border-inline: 0; border-top: 1px solid var(--line); }
   .atmosphere-footer { flex-wrap: wrap; }
 }
+
+/* Non-raster worlds also have intentional day materials. */
+html[data-theme="day"][data-motion="orbit"] .conversation-panel::after {background:radial-gradient(ellipse at 30% 20%,#e3cc9670,transparent 55%),radial-gradient(ellipse at 80% 70%,#789e9180,transparent 60%);}
+html[data-theme="day"][data-motion="still"] .conversation-panel::after {background:linear-gradient(145deg,#b6c9bc99,#d5d0b670);}

@@ -1,5 +1,17 @@
 # Getting the most from Seneschal
 
+## Install using the tools you already have
+
+Extract the release ZIP and open `install.cmd`. Setup asks for three items:
+
+1. **Node.js on Windows.** Accept the detected executable, enter the folder containing node.exe, or type `browse` to select it.
+2. **Linux distribution.** Select an installed WSL distribution from the list. Ubuntu is recommended. Open your chosen distribution once and complete its first-run account setup.
+3. **OpenCode inside that distribution.** Accept the detected executable, enter its Linux path or containing folder, or type `browse` to select it through Windows Explorer.
+
+Setup checks each prerequisite before installing. If one is missing or fails validation, correct its location or install it first. You can cancel and rerun setup later. OpenCode currently runs through WSL; the Windows-native OpenCode executable is not used by this installer. Connect your model provider inside the chosen Linux distribution.
+
+For existing Seneschal installations, quit the app before rerunning setup from an extracted release. The saved paths appear as defaults and can be replaced independently.
+
 ## Start with one project and a small task
 
 Open Seneschal from its desktop shortcut, connect a provider through OpenCode and select a project folder. Choose a model in the top bar. Start a new conversation when changing the folder in which tools should work; moving a conversation between sidebar groups does not change the engine's original working folder.

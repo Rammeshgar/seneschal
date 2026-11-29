@@ -1,0 +1,37 @@
+// Real renderer pixels for all worlds, no live services or private data.
+'use strict';
+const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict'),{chromium}=require(process.argv[2]);
+const root=path.join(__dirname,'..'),read=file=>fs.readFileSync(path.join(root,file),'utf8'),out=path.join(root,'.test-temp/wallpaper-day-night');fs.mkdirSync(out,{recursive:true});
+(async()=>{const browser=await chromium.launch({executablePath:'C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe',headless:true});
+try{const page=await browser.newPage({viewport:{width:1365,height:900}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
+const html=read('app/index.html').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'').replace(/<link\b[^>]*>/gi,'');await page.route('**/*',route=>{const url=new URL(route.request().url());if(url.href==='https://wallpaper.invalid/')return route.fulfill({contentType:'text/html',body:html});if(url.origin==='https://wallpaper.invalid'&&/^\/workspace\/assets\/wallpapers\/[a-z0-9-]+\.png$/.test(url.pathname)){const file=path.join(root,'app',url.pathname.slice('/workspace/'.length));if(fs.existsSync(file))return route.fulfill({contentType:'image/png',body:fs.readFileSync(file)});}return route.abort();});await page.goto('https://wallpaper.invalid/');
+for(const file of ['styles.css','wallpapers.css'])await page.addStyleTag({content:read('app/'+file)});
+for(const file of ['wallpapers/legacy-worlds.js','wallpapers/citylight-world.js','wallpapers/afterlight-worlds.js','wallpapers/afterlight-engine.js','wallpapers.js'])await page.addScriptTag({content:read('app/'+file)});
+await page.evaluate(()=>{SeneschalAtmosphere.init();SeneschalAtmosphere.instance.change('paused',true);document.documentElement.dataset.sessionActive='false';});
+const records=await page.evaluate(async()=>{
+ const instance=SeneschalAtmosphere.instance,canvas=document.querySelector('#pixelCity'),results=[];window.themePairs=[];
+ for(const world of instance.catalog.filter(w=>w.kind!=='css')){
+  instance.select(world.id);instance.change('palette','auto',true);const samples=[];
+  for(const theme of ['night','day']){document.documentElement.dataset.theme=theme;await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const pixels=canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data;let mean=0;for(let i=0;i<pixels.length;i+=4)mean+=(pixels[i]*.2126+pixels[i+1]*.7152+pixels[i+2]*.0722)/(pixels.length/4);samples.push({theme,mean,pixels:[...pixels],image:canvas.toDataURL()});}
+  let changed=0;for(let i=0;i<samples[0].pixels.length;i+=4)if(Math.abs(samples[0].pixels[i]-samples[1].pixels[i])+Math.abs(samples[0].pixels[i+1]-samples[1].pixels[i+1])+Math.abs(samples[0].pixels[i+2]-samples[1].pixels[i+2])>12)changed++;
+  const suns={'citylight':[212,124,54],'pixel-city':[568,64,28],'afterlight-city':[177,92,34],'afterlight-observatory':[224,92,26],'afterlight-sleeper':[552,128,29],'afterlight-sanctuary':[292,99,34]};let sun;
+  if(suns[world.id]){const weather=instance.preferences().scenes[world.id].weather;instance.change('weather','clear',true);await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const [x,y,radius]=suns[world.id],pixels=canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data;const samples=[-.45,0,.45].map(f=>{const index=(Math.round(y)*canvas.width+Math.round(x+f*radius))*4;return [...pixels.slice(index,index+3)];});sun={samples,warm:samples.every(rgb=>rgb[0]-rgb[2]>28),smooth:Math.max(...samples.map(rgb=>rgb[0]))-Math.min(...samples.map(rgb=>rgb[0]))};instance.change('weather',weather,true);}
+  document.documentElement.dataset.theme='night';await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const roundtrip=canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data;let drift=0;for(let i=0;i<roundtrip.length;i++)drift+=Math.abs(roundtrip[i]-samples[0].pixels[i])/(roundtrip.length*255);
+  results.push({id:world.id,sun,nightRoundtripDrift:drift,night:samples[0].mean,day:samples[1].mean,changed:changed/(canvas.width*canvas.height)});window.themePairs.push({id:world.id,name:world.name,night:samples[0].image,day:samples[1].image});
+ }
+ for(const id of ['orbit','still']){instance.select(id);const colors=[];for(const theme of ['night','day']){document.documentElement.dataset.theme=theme;await new Promise(r=>requestAnimationFrame(r));colors.push(getComputedStyle(document.querySelector('.conversation-panel'),'::after').backgroundImage);}results.push({id,distinct:colors[0]!==colors[1]});}
+ return results;
+});
+fs.writeFileSync(path.join(out,'results.json'),JSON.stringify(records,null,2));
+for(const item of records){if('distinct'in item)assert.equal(item.distinct,true,item.id);else {assert.ok(item.changed>.1,item.id+': distinct daylight');assert.ok(item.day>item.night+3,item.id+': day is brighter');assert.ok(item.nightRoundtripDrift<.00005,item.id+': stable night roundtrip');if(item.sun){assert.equal(item.sun.warm,true,item.id+': golden sun instead of moon');assert.ok(item.sun.smooth<12,item.id+': smooth solar disc without lunar craters');}}}
+if(process.env.EXPORT_DAY_THUMBNAILS==='1'){
+ const thumbnails=await page.evaluate(async()=>{const results=[];for(const pair of themePairs){const image=new Image();image.src=pair.day;await image.decode();const canvas=document.createElement('canvas');canvas.width=480;canvas.height=270;canvas.getContext('2d').drawImage(image,0,0,480,270);results.push({id:pair.id,image:canvas.toDataURL()});}return results;});
+ const directory=path.resolve(root,'app/assets/wallpapers');for(const item of thumbnails){assert.match(item.id,/^[a-z][a-z0-9-]+$/);const file=path.resolve(directory,item.id+'-day.png');assert.equal(path.dirname(file),directory);fs.writeFileSync(file,Buffer.from(item.image.split(',')[1],'base64'));}
+}
+await page.evaluate(()=>{document.documentElement.dataset.theme='day';});await page.waitForFunction(()=>[...document.querySelectorAll('[data-world-thumbnail]')].every(img=>img.getAttribute('src').endsWith('-day.png')));
+assert.equal(await page.locator('[data-world-thumbnail]').count(),9);
+for(const img of await page.locator('[data-world-thumbnail]').all()){await img.evaluate(node=>{node.loading='eager';return node.decode();});}
+await page.evaluate(()=>{document.documentElement.dataset.theme='night';});await page.waitForFunction(()=>[...document.querySelectorAll('[data-world-thumbnail]')].every(img=>!img.getAttribute('src').endsWith('-day.png')));
+const image=await page.evaluate(async()=>{const sheet=document.createElement('canvas');sheet.width=960;sheet.height=themePairs.length*294;const ctx=sheet.getContext('2d');ctx.fillStyle='#0e141d';ctx.fillRect(0,0,sheet.width,sheet.height);for(let index=0;index<themePairs.length;index++){const pair=themePairs[index];for(const [column,theme]of ['night','day'].entries()){const image=new Image();image.src=pair[theme];await image.decode();ctx.drawImage(image,column*480,index*294+24,480,270);ctx.fillStyle='#bfe3d8';ctx.font='12px monospace';ctx.fillText(pair.name+' · '+theme,column*480+10,index*294+17);}}return sheet.toDataURL();});
+fs.writeFileSync(path.join(out,'all-worlds-day-night.png'),Buffer.from(image.split(',')[1],'base64'));fs.writeFileSync(path.join(out,'results.json'),JSON.stringify(records,null,2));assert.deepEqual(errors,[]);console.log(JSON.stringify({passed:records.length,records}));
+}finally{await browser.close();}})().catch(e=>{console.error(e.stack);process.exitCode=1;});

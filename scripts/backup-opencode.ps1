@@ -4,7 +4,9 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $worker = Join-Path $PSScriptRoot 'backup-manager.cjs'
-$node = (Get-Command node.exe -ErrorAction Stop).Source
+. (Join-Path $PSScriptRoot 'setup-prerequisites.ps1')
+$settings = Read-SeneschalSettings (Split-Path -Parent $PSScriptRoot)
+$node = Resolve-SeneschalNode $settings.nodeExecutable
 $arguments = @($worker, $Operation)
 if ($Operation -in @('verify','restore-isolated')) {
   if ($BackupID -notmatch '^backup-\d{8}T\d{9}Z-[a-f0-9]{16}$') { throw 'Provide the backup ID shown in Seneschal Settings.' }
