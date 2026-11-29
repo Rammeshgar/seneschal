@@ -24,6 +24,29 @@
       <section class="update-release-notes" aria-label="Release notes"><div class="update-notes-heading"><h4>${info.available ? 'What’s new' : 'Latest release notes'}</h4><a href="${releaseLink}" target="_blank" rel="noopener noreferrer">Official release ↗</a></div><div class="update-release-copy" lang="en" dir="auto">${renderNotes(info.notes)}</div>${previous}<a class="update-changelog-link" href="${engine ? base : 'https://github.com/Rammeshgar/seneschal/blob/main/CHANGELOG.md'}" target="_blank" rel="noopener noreferrer">Full changelog ↗</a></section>`;
   }
   async function request(path, method = 'GET') { const r = await fetch(path, { method, headers: { Accept: 'application/json' } }); if (r.status === 404) throw Error('This running Seneschal service does not support this action yet. Close and reopen Seneschal only; Windows does not need restarting.'); let data; try { data = await r.json(); } catch { throw Error('The service returned an unexpected response. Close and reopen Seneschal only, then retry.'); } if (!r.ok) throw Error(data.error || 'Request failed'); return data; }
+  async function waitForUpdate(target, status) {
+    const expected = target.replace(/^v/, '');
+    const deadline = Date.now() + 180000;
+    let sawRestart = false;
+    while (Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 1800));
+      let info;
+      try {
+        const response = await fetch('/workspace/updates/status', { cache: 'no-store', signal: AbortSignal.timeout(3500), headers: { Accept: 'application/json' } });
+        if (!response.ok) { sawRestart = true; continue; }
+        info = await response.json();
+      } catch { sawRestart = true; continue; }
+      const last = info.lastUpdate;
+      if (info.current === expected && last?.state === 'installed' && last.target.replace(/^v/, '') === expected) {
+        status.textContent = 'Update installed and the new version is running. Reloading your workspace…';
+        setTimeout(() => location.reload(), 1100);
+        return;
+      }
+      if (sawRestart && !info.installing && last?.state === 'failed' && last.target.replace(/^v/, '') === expected) throw Error(last.message || 'The update failed. The previous version has been restarted.');
+      status.textContent = sawRestart ? 'Waiting for Seneschal to start again…' : 'Installing the verified update. Please keep this window open…';
+    }
+    throw Error('Seneschal has not confirmed a restart. Open the desktop shortcut again and check the update status. Your local data and backup are retained.');
+  }
   let opener;
   function open(title, button) { opener = button; document.querySelector('#settingsDialog').close(); dialog.querySelector('h2').textContent = title; dialog.showModal(); }
   dialog.querySelector('#maintenanceClose').onclick = () => dialog.close();
@@ -42,12 +65,19 @@
         // A disabled action must explain why it cannot run, not resemble an active update.
         result.innerHTML = `<div class="update-version-strip"><div><span>Installed version</span><strong><bdi>${escape(info.current)}</bdi></strong></div><span class="update-version-arrow" aria-hidden="true">→</span><div><span>${engine ? 'Compatible release' : 'Latest release'}</span><strong><bdi>${escape(info.version)}</bdi></strong></div><span role="status" class="update-availability ${info.available ? 'available' : ''}">${info.available ? 'Update available.' : 'No newer compatible release found.'}</span></div>${info.message ? `<p class="update-notice">${escape(info.message)}</p>` : ''}${engine && info.latest !== info.version ? '<p class="update-notice">A newer major version exists but is not selected automatically.</p>' : ''}${releaseContent(info, engine)}<div class="update-install-row"><div><p>${engine ? 'Existing sessions and configuration are preserved.' : 'Your conversations and preferences stay intact. A backup is kept before installation.'}</p><p>Finish active tasks first.</p></div><button type="button" class="primary-button" ${allowed ? '' : 'disabled'}>${engine ? 'Update OpenCode engine' : 'Update Seneschal'}</button></div><p class="component-update-status" role="status"></p>`;
         const installButton = result.querySelector('.update-install-row button');
+        if (!engine && info.lastUpdate?.state === 'failed') {
+          const prior = document.createElement('p'); prior.className = 'update-notice'; prior.setAttribute('role', 'status'); prior.textContent = info.lastUpdate.message;
+          result.querySelector('.update-version-strip').after(prior);
+        }
         if (!allowed) installButton.textContent = info.available ? 'Update unavailable' : 'No update available';
         installButton.onclick = async event => {
           if (!confirm('Stop or finish running agent tasks before updating. Proceed with this update?')) return;
           event.target.disabled = true; checker.disabled = true;
           const status = result.querySelector('.component-update-status'); status.textContent = 'Downloading and installing…';
-          try { const updated = await request(engine ? '/workspace/engine-updates/install' : '/workspace/updates/install', 'POST'); status.textContent = updated.message; }
+          try {
+            const updated = await request(engine ? '/workspace/engine-updates/install' : '/workspace/updates/install', 'POST'); status.textContent = updated.message;
+            if (!engine && updated.target) await waitForUpdate(updated.target, status);
+          }
           catch (error) { status.textContent = error.message; event.target.disabled = false; }
           finally { checker.disabled = false; }
         };

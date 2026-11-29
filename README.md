@@ -8,7 +8,7 @@ Seneschal gives OpenCode a personal workspace on Windows and WSL: per-session mo
 
 This is a public beta. It is useful today, but it is not a replacement for understanding which model provider you are using or what an approved tool action can change.
 
-**New here? Start with the [user guide](docs/USER-GUIDE.md).** It covers permissions, voice, the companion, Activity, phone access and everyday workflows. Download the Windows/WSL installer from the [releases page](https://github.com/Rammeshgar/seneschal/releases). This source is Beta 25.
+**New here? Start with the [user guide](docs/USER-GUIDE.md).** It covers permissions, voice, the companion, Activity, phone access and everyday workflows. Download the Windows/WSL installer from the [releases page](https://github.com/Rammeshgar/seneschal/releases). This source is Beta 26.
 
 ## What it is
 
@@ -17,6 +17,8 @@ This is a public beta. It is useful today, but it is not a replacement for under
 Responses render Markdown tables, headings, lists, quotes, and code blocks. Wide tables scroll inside the message instead of overflowing the workspace.
 
 In **Settings → App and engine updates**, review What's New, release details and changes from skipped releases before installing a newer published ZIP. Downloads must match GitHub's SHA-256 digest. The updater backs up managed app files under `data/update-*`, preserves `data`, `config`, and model/browser runtimes, then restarts. Stop active agents before updating. Source Git checkouts are deliberately excluded; update those with Git. Failures are recorded in `data/update.log`.
+
+If Beta 25 or an earlier build cannot finish an update, download and extract Beta 26 or newer into a separate folder, then run **repair-update.cmd**. Select the existing installation folder, finish active tasks, and confirm the repair. It preserves your data and prerequisites; reopen the existing desktop shortcut afterward. This is a one-time repair of the old updater.
 
 Open **Live agent activity** in a chat to see its checklist, tool outcomes and available reasoning summaries. After a reload, session switch or reconnect, **Restored** entries come from that chat’s OpenCode records. **Live** marks updates received in this window; **Last seen** marks the last update before a disconnect. This panel works without a history service.
 

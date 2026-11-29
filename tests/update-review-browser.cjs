@@ -33,6 +33,24 @@ async function run() {
       assert.equal(await app.getByRole('button',{name:'Update Seneschal'}).isEnabled(),true);
       const geometry = await page.locator('.maintenance-modal').evaluate(dialog => ({dialog:dialog.getBoundingClientRect().width, client:dialog.querySelector('#maintenanceBody').clientWidth, scroll:dialog.querySelector('#maintenanceBody').scrollWidth}));
       assert.ok(geometry.dialog <= width && geometry.scroll <= geometry.client + 1, JSON.stringify(geometry));
+      if (width === 1440) {
+        await page.evaluate(() => {
+          const original = window.fetch;
+          let attempts = 0;
+          window.confirm = () => true;
+          window.fetch = async (url, options) => {
+            if (url === '/workspace/updates/install') return {ok:true,json:async()=>({target:'v0.2.1-beta.25',message:'Download verified.'})};
+            if (url === '/workspace/updates/status') {
+              if (++attempts === 1) throw Error('fixture host restarting');
+              return {ok:true,json:async()=>({current:'0.2.1-beta.23',installing:false,lastUpdate:{target:'v0.2.1-beta.25',state:'failed',message:'Previous version restarted; fixture update failed.'}})};
+            }
+            return original(url, options);
+          };
+        });
+        await app.getByRole('button',{name:'Update Seneschal'}).click();
+        await app.getByText('Previous version restarted; fixture update failed.').waitFor();
+        assert.equal(await app.getByRole('button',{name:'Update Seneschal'}).isEnabled(), true);
+      }
       await page.keyboard.press('Escape');
       await page.locator('#settingsDialog').waitFor({state:'visible'});
       assert.equal(await page.evaluate(()=>document.activeElement.id),'settingsUpdatesButton');

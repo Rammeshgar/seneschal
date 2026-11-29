@@ -1076,7 +1076,7 @@ function handleWorkspaceEndpoint(request, response, pathname) {
     activity.handle(request, pathname, query).then(result => json(response, 200, result)).catch(error => json(response, error.statusCode || 503, { error: error.message }));
     return true;
   }
-  const maintenanceActions = { '/workspace/updates/check': ['GET', 'check'], '/workspace/updates/install': ['POST', 'update'], '/workspace/engine-updates/check': ['GET', 'engineCheck'], '/workspace/engine-updates/install': ['POST', 'engineUpdate'], '/workspace/agent-trail/start': ['POST', 'startTrail'] };
+  const maintenanceActions = { '/workspace/updates/check': ['GET', 'check'], '/workspace/updates/install': ['POST', 'update'], '/workspace/updates/status': ['GET', 'status'], '/workspace/engine-updates/check': ['GET', 'engineCheck'], '/workspace/engine-updates/install': ['POST', 'engineUpdate'], '/workspace/agent-trail/start': ['POST', 'startTrail'] };
   if (maintenanceActions[pathname]) {
     const [method, action] = maintenanceActions[pathname];
     if (request.method !== method) { json(response, 405, { error: 'Method not allowed' }); return true; }

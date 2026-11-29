@@ -12,11 +12,23 @@ const releaseDetails = release => ({
   prerelease: release?.prerelease === true,
   notes: releaseNotes(release)
 });
-function createMaintenance({ root, distribution, linuxHome, openCodeExecutable, shutdown, fetcher = fetch, wslRunner, activity }) {
+function createMaintenance({ root, distribution, linuxHome, openCodeExecutable, shutdown, fetcher = fetch, wslRunner, activity, launcherToken = process.env.SENESCHAL_UPDATE_LAUNCHER_TOKEN || '' }) {
   const openCode = openCodeCommand(openCodeExecutable);
   const current = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version;
   let selected = null, updating = false;
   let engineUpdating = false;
+  const data = path.join(root, 'data');
+  const supervised = /^[a-f0-9]{32}$/i.test(launcherToken);
+  async function status() {
+    let lastUpdate = null;
+    try {
+      const result = JSON.parse(fs.readFileSync(path.join(data, 'update-result.json'), 'utf8').replace(/^\uFEFF/, ''));
+      if (version(result.target) && ['installed','failed'].includes(result.state)) {
+        lastUpdate = { target: result.target, state: result.state === 'installed' && current !== result.target.replace(/^v/, '') ? 'restart-pending' : result.state, message: String(result.message || '').slice(0, 500) };
+      }
+    } catch {}
+    return { current, launcherReady: supervised, installing: updating, lastUpdate };
+  }
   function runWsl(script) {
     if (wslRunner) return wslRunner(script);
     return new Promise((resolve, reject) => {
@@ -64,11 +76,13 @@ function createMaintenance({ root, distribution, linuxHome, openCodeExecutable, 
     selected = latest && newer(latest.tag_name, current) ? latest : null;
     const asset = selected?.assets?.find(a => /^seneschal.*\.zip$/i.test(a.name) && /^sha256:[a-f0-9]{64}$/i.test(a.digest || ''));
     const previous = selected ? published.slice(1).filter(r => newer(r.tag_name, current)) : [];
-    return { current, available: !!selected, version: latest?.tag_name || current, ...releaseDetails(latest), downloadBytes: Number.isSafeInteger(asset?.size) && asset.size > 0 ? asset.size : null, previousReleases: previous.slice(0, 8).map(r => ({ version: r.tag_name, ...releaseDetails(r) })), moreReleases: previous.length > 8, installable: !!asset && !fs.existsSync(path.join(root, '.git')), message: selected && !asset ? 'This release needs a ZIP asset with a GitHub SHA-256 digest before automatic installation is available.' : latest && newer(current, latest.tag_name) ? 'Your local build is newer than the published release. No downgrade was selected.' : fs.existsSync(path.join(root, '.git')) ? 'Source checkout: use Git to update; automatic installation is reserved for installed copies.' : '' };
+    const checkout = fs.existsSync(path.join(root, '.git'));
+    return { current, available: !!selected, version: latest?.tag_name || current, ...releaseDetails(latest), downloadBytes: Number.isSafeInteger(asset?.size) && asset.size > 0 ? asset.size : null, previousReleases: previous.slice(0, 8).map(r => ({ version: r.tag_name, ...releaseDetails(r) })), moreReleases: previous.length > 8, installable: !!asset && !checkout && supervised && !updating, lastUpdate: (await status()).lastUpdate, message: selected && !asset ? 'This release needs a ZIP asset with a GitHub SHA-256 digest before automatic installation is available.' : latest && newer(current, latest.tag_name) ? 'Your local build is newer than the published release. No downgrade was selected.' : checkout ? 'Source checkout: use Git to update; automatic installation is reserved for installed copies.' : selected && !supervised ? 'Open Seneschal from its Windows desktop shortcut to enable reliable updates.' : '' };
   }
   async function update() {
     if (updating) throw new Error('An update is already in progress.');
     const info = await check();
+    if (updating) throw new Error('An update is already in progress.');
     if (!info.available || !info.installable) throw new Error(info.message || 'No newer installable release.');
     updating = true;
     try {
@@ -82,12 +96,17 @@ function createMaintenance({ root, distribution, linuxHome, openCodeExecutable, 
       for await (const chunk of response.body) { size += chunk.length; if (size > 200 * 1024 * 1024) throw new Error('Release is too large.'); chunks.push(Buffer.from(chunk)); }
       const bytes = Buffer.concat(chunks);
       if (crypto.createHash('sha256').update(bytes).digest('hex') !== asset.digest.slice(7).toLowerCase()) throw new Error('Release checksum does not match. No files were changed.');
-      const folder = fs.mkdtempSync(path.join(root, 'data', 'update-'));
+      fs.mkdirSync(data, { recursive: true });
+      const folder = fs.mkdtempSync(path.join(data, 'update-'));
       const zip = path.join(folder, 'release.zip'); fs.writeFileSync(zip, bytes);
-      const child = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(root, 'scripts', 'apply-update.ps1'), '-Root', root, '-Archive', zip, '-ServerPID', String(process.pid)], { detached: true, stdio: 'ignore', windowsHide: true });
-      await new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); }); child.unref();
+      // The already-running Windows launcher owns installation after this
+      // Node process exits. Never launch a detached PowerShell from Node.
+      const ticket = { schema: 1, token: launcherToken, target: info.version, archive: zip, sha256: asset.digest.slice(7).toLowerCase() };
+      const stagedTicket = path.join(folder, 'request.json');
+      fs.writeFileSync(stagedTicket, JSON.stringify(ticket), { encoding: 'utf8', flag: 'wx' });
+      fs.renameSync(stagedTicket, path.join(data, 'update-request.json'));
       setTimeout(() => shutdown(0), 1500);
-      return { message: 'Verified download. Seneschal will restart after installation. A backup and update log are kept in data.' };
+      return { target: info.version, message: 'Download verified. Installing with the Windows launcher; please keep this window open while Seneschal restarts.' };
     } catch (error) { updating = false; throw error; }
   }
   async function startTrail() {
@@ -95,6 +114,6 @@ function createMaintenance({ root, distribution, linuxHome, openCodeExecutable, 
     const status = await activity.start();
     return { ...status, url: 'http://localhost:3030/all/dashboard' };
   }
-  return { check, update, startTrail, engineCheck, engineUpdate };
+  return { check, update, status, startTrail, engineCheck, engineUpdate };
 }
 module.exports = { createMaintenance, newer };

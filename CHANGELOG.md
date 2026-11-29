@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.1-beta.26 — 2026-11-29
+
+- Correct Windows updater handoff: the original desktop launcher remains alive, installs the verified package after the host exits, and starts the host again.
+- Confirm success only after the updated host answers; keep an update result, logs and backups when installation fails.
+- Older installations with the background-launcher bug need the new installer or a one-time updater repair before installing further releases in Settings.
+
 ## 0.2.1-beta.25 — 2026-11-29
 
 - Review formatted release notes, release dates, download sizes, release channel, and version information directly in Settings before updating Seneschal.

@@ -7,7 +7,7 @@ const { createMaintenance } = require('../scripts/maintenance-server');
 function fixture(fetcher) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'seneschal-updater-'));
   fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ version: '0.2.1-beta.17' }));
-  return { root, manager: createMaintenance({ root, distribution: 'Ubuntu', shutdown: () => assert.fail('must not restart'), fetcher }) };
+  return { root, manager: createMaintenance({ root, distribution: 'Ubuntu', shutdown: () => assert.fail('must not restart'), fetcher, launcherToken: 'a'.repeat(32) }) };
 }
 const asset = { name: 'seneschal-v0.2.1-beta.18.zip', digest: `sha256:${'a'.repeat(64)}`, size: 10, browser_download_url: 'https://github.com/Rammeshgar/seneschal/releases/download/v0.2.1-beta.18/release.zip' };
 const release = { tag_name: 'v0.2.1-beta.18', assets: [asset] };
@@ -20,6 +20,13 @@ test('Source checkout is never overwritten', async () => {
   fs.mkdirSync(path.join(root, '.git'));
   assert.equal((await manager.check()).installable, false);
   await assert.rejects(manager.update(), /Source checkout/);
+});
+test('Direct Node launch cannot shut down for an update without a supervising launcher', async () => {
+  const { root } = fixture(async () => ({ ok: true, json: async () => [release] }));
+  const manager = createMaintenance({ root, launcherToken: '', shutdown: () => assert.fail('must remain running'), fetcher: async () => ({ ok: true, json: async () => [release] }) });
+  assert.equal((await manager.check()).installable, false);
+  await assert.rejects(manager.update(), /desktop shortcut/);
+  assert.deepEqual(fs.readdirSync(root), ['package.json']);
 });
 test('Release without checksum cannot be installed', async () => {
   const { manager } = fixture(async () => ({ ok: true, json: async () => [{ ...release, assets: [{ ...asset, digest: null }] }] }));
