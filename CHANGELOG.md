@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.1-beta.29 — 2026-11-29
+
+- Combine creating and managing custom features under one Creator entry, and add a Personal Memory shortcut with the current memory status to Home.
+- Make the memory mode directly editable from the Memory overview without changing unrelated privacy and provider preferences.
+- Dismiss ordinary settings and personalization dialogs by clicking outside them, while keeping explicit confirmation and approval safeguards.
+- Refine hover, keyboard and touch help transitions and make Settings card headings easier to scan across both themes and languages.
+- Keep Settings navigation and Close accessible while scrolling, improve small-screen wrapping and right-to-left alignment, and keep live response scrolling responsive while preserving deliberate smooth navigation.
+
 ## 0.2.1-beta.28 — 2026-11-29
 
 - Preserve and upgrade the exact Phone Access qualification fixtures when updating from older launchers, including installations whose previous updater omitted the tests directory.

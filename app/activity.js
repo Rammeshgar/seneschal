@@ -162,6 +162,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = { ...Senes
     return data;
   }
   function feedback() {
+    dialog.setAttribute('aria-busy', String(state.busy || state.startup.saving));
     const error = dialog.querySelector('.activity-feedback'); error.hidden = !state.error; error.textContent = state.error;
     const notice = dialog.querySelector('.activity-notice'); notice.hidden = !state.notice; notice.textContent = state.notice;
     dialog.querySelector('[data-action="refresh"]').disabled = state.busy || !['ready', 'indexing', 'degraded'].includes(state.runtime?.phase);

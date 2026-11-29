@@ -10,7 +10,11 @@ if (!pkg) throw Error('Supply an existing Playwright package path.');
 const { chromium } = require(pkg);
 const repo = path.resolve(__dirname, '..');
 const screenshots = path.join(repo,'.test-temp','memory-browser'); fs.mkdirSync(screenshots,{recursive:true});
-const fixture = '<!doctype html><html lang="en" data-theme="night"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><main><button id="initial">Session</button><div class="composer-top-actions"></div></main><dialog id="settingsDialog"><div class="settings-grid"><button id="openInstructionsButton">Instructions</button></div></dialog><section id="workspaceQuickPanel"></section></body></html>';
+const sourceHtml=fs.readFileSync(path.join(repo,'app','index.html'),'utf8');
+const homepage=sourceHtml.match(/<section class="home-workbench"[^>]*>[\s\S]*?<\/section>/)?.[0];
+const workspaceMenu=sourceHtml.match(/<section id="workspaceQuickPanel"[^>]*>[\s\S]*?<\/section>/)?.[0];
+assert.ok(homepage&&workspaceMenu,'real homepage and Workspace menu exist');
+const fixture = '<!doctype html><html lang="en" data-theme="night"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><main><button id="initial">Session</button>'+homepage+'<div class="composer-top-actions"><button id="workspaceQuickButton" popovertarget="workspaceQuickPanel">Workspace</button></div></main><dialog id="settingsDialog"><div class="settings-grid"><button id="openInstructionsButton">Instructions</button></div></dialog>'+workspaceMenu+'</body></html>';
 const sid='ses_memory_fixture', directory='/fixture/project', projectKey='wsl:fixture:/fixture/project';
 const project={ sessionId:sid, project:directory, projectLabel:'Fixture', providerID:'fixture', providers:[{id:'fixture',label:'Fixture provider'}], connected:true };
 async function run() {
@@ -28,6 +32,7 @@ async function run() {
       await page.evaluate(({theme,lang,phone})=>{document.documentElement.dataset.theme=theme;document.documentElement.lang=lang;document.documentElement.dir=lang==='fa'?'rtl':'ltr';if(phone){const bar=document.createElement('div');bar.className='remote-host-bar';document.body.prepend(bar);}}, {theme,lang,phone});
       await page.addStyleTag({content:fs.readFileSync(path.join(repo,'app','styles.css'),'utf8')});
       await page.addStyleTag({content:fs.readFileSync(path.join(repo,'app','memory.css'),'utf8')});
+      await page.addStyleTag({content:fs.readFileSync(path.join(repo,'app','workspace-controls.css'),'utf8')});
       await page.exposeFunction('fixtureMemoryRequest',async(url,body)=>{
         calls.push({url,body});
         try {
@@ -44,16 +49,40 @@ async function run() {
       await page.evaluate(()=>{window.fetch=async(url,opt)=>{const reply=await window.fixtureMemoryRequest(String(url),opt?.body?JSON.parse(opt.body):null);return {ok:reply.ok,json:async()=>reply.data};};window.confirm=()=>true;});
       await page.addScriptTag({content:fs.readFileSync(path.join(repo,'app','memory.js'),'utf8')});
       await page.evaluate(ctx=>window.SeneschalMemory.updateContext(ctx),project);
-      await page.locator('#memoryIndicator').click();
+      await page.waitForFunction(({lang,phone})=>{
+        const value=document.querySelector('#homeMemoryStatus').textContent.trim();
+        return phone?value==='Manual':lang==='fa'?value==='خاموش':value==='Off';
+      },{lang,phone});
+      assert.equal(await page.locator('.home-workbench > button').count(),3);
+      const cardLayout=await page.locator('.home-workbench > button').evaluateAll(nodes=>nodes.map(n=>({bounds:n.getBoundingClientRect().toJSON(),scroll:n.scrollWidth,client:n.clientWidth})));
+      assert.ok(cardLayout.every(({bounds,scroll,client})=>bounds.left>=-1&&bounds.right<=width+1&&scroll<=client+2),'homepage cards fit viewport');
+      const homeTrigger=page.locator('#homeMemory');
+      if(!phone&&lang==='en')assert.match(await page.locator('#homeMemoryStatus').textContent(),/Off/);
+      await homeTrigger.click();
       await page.locator('dialog.memory-dialog[open]').waitFor();
       await page.waitForFunction(()=>document.querySelector('#memoryIndicator').getAttribute('aria-label').includes('Unavailable')===false);
+      assert.equal(await page.locator('#memoryClose').evaluate(n=>n===document.activeElement),true,'memory dialog sets initial focus');
       await page.screenshot({path:path.join(screenshots,name+'-overview.png')});
       if(!phone&&lang==='en'){
-        await page.getByRole('button',{name:'Start with assisted memory'}).click();
+        const chooseMode=async(mode)=>{
+          const before=store.state().settings.mode;
+          await page.locator('#memoryOverviewMode').selectOption(mode);
+          assert.equal(store.state().settings.mode,before,'choosing does not save until confirmed');
+          await page.locator('#memoryOverviewSaveMode').click();
+          await page.waitForFunction(mode=>document.querySelector('#homeMemoryStatus').textContent.toLowerCase().includes(mode),mode);
+          assert.equal(store.state().settings.mode,mode);
+          const request=calls.filter(c=>c.url==='/workspace/memory/mutate').at(-1).body;
+          assert.equal(request.action,'settings');
+          assert.deepEqual(request.settings,{mode},'overview changes only memory mode');
+          await page.waitForFunction(()=>document.querySelector('#memoryStatus').textContent==='Saved settings.');
+        };
+        await chooseMode('assisted');
         await page.waitForFunction(()=>document.querySelector('#memoryStatus').textContent==='Saved settings.');
         assert.equal(store.state().settings.mode,'assisted');
         await page.getByRole('button',{name:'Privacy & sharing',exact:true}).click();
         await page.getByLabel('Fixture provider',{exact:true}).check();
+        await page.getByLabel('Allow memory in paired phone conversations',{exact:false}).check();
+        await page.getByLabel('Enable local history review',{exact:false}).check();
         await page.getByRole('button',{name:'Save changes',exact:true}).click();
         await page.waitForFunction(()=>document.querySelector('#memoryStatus').textContent==='Saved settings.');
         assert.deepEqual(store.state().settings.allowedProviders,['fixture']);
@@ -67,6 +96,32 @@ async function run() {
         assert.equal(store.state().records[0].project,projectKey);
         assert.equal(store.state().records[0].sharing,'local');
         await page.screenshot({path:path.join(screenshots,name+'-records.png')});
+        await page.getByRole('button',{name:'Overview',exact:true}).click();
+        const savedRecord=store.state().records[0];
+        for(const mode of ['manual','automatic','off','assisted']){
+          await chooseMode(mode);
+          const values=store.state();
+          assert.deepEqual(values.settings.allowedProviders,['fixture']);
+          assert.equal(values.settings.allowPhone,true);
+          assert.equal(values.settings.history,true);
+          assert.deepEqual(values.records,[savedRecord],'mode changes never erase approved memories');
+          assert.equal(values.settings.use,mode!=='off');
+          assert.equal(values.settings.learn,['assisted','automatic'].includes(mode));
+        }
+        await page.locator('#memoryOverviewMode').selectOption('automatic');
+        await page.evaluate(()=>{window.confirm=()=>false;});
+        await page.keyboard.press('Escape');
+        assert.equal(await page.locator('dialog.memory-dialog[open]').count(),1,'unsaved mode is protected by discard confirmation');
+        assert.equal(store.state().settings.mode,'assisted');
+        await page.evaluate(()=>{window.confirm=()=>true;});
+        await page.keyboard.press('Escape');
+        await page.waitForFunction(()=>document.activeElement.id==='homeMemory');
+        await page.locator('#workspaceQuickButton').click();
+        await page.locator('#workspaceMemoryButton').click();
+        assert.equal(await page.locator('#memoryOverviewMode').inputValue(),'assisted','reopening reflects saved mode, not unsaved draft');
+        await page.keyboard.press('Escape');
+        await page.waitForFunction(()=>document.activeElement.id==='workspaceQuickButton');
+        await page.locator('#memoryIndicator').click();
         if(name==='desktop'){
           const observed=store.observe({sessionId:'ses_other_fixture',project:projectKey,authoredText:'I prefer detailed answers.',messageId:'msg_other_fixture'});
           assert.equal(observed.created,1);
@@ -110,17 +165,32 @@ async function run() {
         await page.locator('#memoryEditorText').waitFor();
         assert.equal(await page.locator('#memoryEditorText').inputValue(),'I like simple layouts.');
       }else if(phone){
+        assert.equal(await page.locator('#memoryOverviewMode').count(),0,'paired browser cannot change host memory mode');
         await page.getByLabel('Use no memory for this conversation',{exact:false}).check();
         await page.waitForFunction(()=>document.querySelector('#memoryStatus').textContent==='No memory will be used here.');
         assert.ok(!calls.some(call=>call.url==='/workspace/memory/state'||call.url==='/workspace/memory/mutate'));
         assert.equal(await page.getByRole('button',{name:'Memories',exact:true}).count(),0);
       }else{
-        await page.getByRole('button',{name:'شروع با حافظهٔ تأییدی'}).waitFor();
+        await page.locator('#memoryOverviewMode').selectOption('assisted');
+        await page.locator('#memoryOverviewSaveMode').click();
+        await page.waitForFunction(()=>document.querySelector('#memoryIndicator').getAttribute('data-memory-on')==='true');
+        assert.equal(store.state().settings.mode,'assisted');
+        assert.match(await page.locator('#homeMemoryStatus').textContent(),/[\u0600-\u06ff]/,'mode is localized in RTL');
+        assert.match(await page.locator('#memoryOverviewMode option:checked').textContent(),/[\u0600-\u06ff]/);
       }
       const bounds=await page.locator('dialog.memory-dialog').boundingBox();assert.ok(bounds.x>=-1&&bounds.x+bounds.width<=width+1);assert.ok(bounds.y>=-1&&bounds.y+bounds.height<=height+1);
       const overflow=await page.locator('.memory-main').evaluate(n=>n.scrollWidth>n.clientWidth+2);assert.equal(overflow,false);
       assert.equal(await page.locator('.memory-nav').evaluate(n=>n.scrollWidth>n.clientWidth+2),false);
       await page.keyboard.press('Escape');assert.equal(await page.locator('dialog.memory-dialog[open]').count(),0);
+      if(name==='desktop'){
+        // Fresh Home has no selected chat: global personalization still works.
+        await page.evaluate(()=>window.SeneschalMemory.updateContext({sessionId:'',project:'',projectLabel:''}));
+        await page.locator('#homeMemory').click();await page.locator('#memoryOverviewMode').selectOption('off');await page.locator('#memoryOverviewSaveMode').click();
+        await page.waitForFunction(()=>document.querySelector('#homeMemoryStatus').textContent==='Off');
+        const lastMode=calls.filter(c=>c.url==='/workspace/memory/mutate').at(-1).body;
+        assert.equal(lastMode.sessionId,undefined);assert.deepEqual(lastMode.settings,{mode:'off'});assert.equal(store.state().settings.mode,'off');assert.equal(store.state().records.length,1);
+        await page.keyboard.press('Escape');await page.waitForFunction(()=>document.activeElement.id==='homeMemory');
+      }
       await page.close();console.log('Memory browser fixture:',name,'PASS');
     }
   }finally{clearTimeout(watchdog);await browser?.close();}

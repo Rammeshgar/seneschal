@@ -34,6 +34,9 @@ html[data-theme="day"] .memory-primary { color:#fff; }
 .memory-card,.memory-welcome { display:flex; flex-direction:column; gap:10px; border:1px solid var(--line); border-radius:10px; background:var(--recessed); padding:15px; }
 .memory-card h4,.memory-welcome h3 { margin:0; }
 .memory-welcome { background:color-mix(in srgb,var(--forest) 5%,var(--raised)); border-color:color-mix(in srgb,var(--forest) 35%,var(--line)); }
+.memory-mode-form { background:color-mix(in srgb,var(--forest) 4%,var(--recessed)); border-color:color-mix(in srgb,var(--forest) 28%,var(--line)); }
+.memory-mode-controls { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:10px; align-items:end; }
+.memory-mode-controls .memory-button { min-height:40px; overflow-wrap:anywhere; }
 .memory-stats { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; }
 .memory-stat { min-width:0; display:flex; flex-direction:column; gap:4px; padding:12px; background:var(--recessed); border:1px solid var(--line); border-radius:9px; }
 .memory-stat strong { font:760 clamp(17px,3vw,23px)/1.2 var(--display); color:var(--forest); overflow-wrap:anywhere; }
@@ -98,6 +101,8 @@ html[data-theme="day"] .memory-primary { color:#fff; }
   .memory-stats { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .memory-stats > :last-child { grid-column:1/-1; }
   .memory-settings-form > button { align-self:stretch; }
+  .memory-mode-controls { grid-template-columns:minmax(0,1fr); }
+  .memory-mode-controls .memory-button { min-height:44px; }
 }
 @media(max-width:375px) {
   .memory-chip-label { display:none; }

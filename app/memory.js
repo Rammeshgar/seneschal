@@ -13,6 +13,10 @@
     'Privacy first':'اول حریم خصوصی','Memory is stored on this PC. Only relevant, permitted memories may be supplied to the selected model.':'حافظه روی این رایانه ذخیره می‌شود. فقط خاطرات مرتبط و مجاز ممکن است به مدل انتخاب‌شده داده شوند.',
     'Your decisions still control tool access. Memory never grants approvals.':'تصمیم‌های شما همچنان دسترسی ابزارها را کنترل می‌کند. حافظه هرگز مجوز نمی‌دهد.',
     'Choose a memory mode':'یک حالت حافظه را انتخاب کنید','Start with assisted memory':'شروع با حافظهٔ تأییدی','Enable manual memory':'فعال‌سازی حافظهٔ دستی',
+    'Personal Memory':'حافظهٔ شخصی','Personalize how Seneschal understands you':'درک سنشال از شما را شخصی‌سازی کنید','Control what Seneschal remembers and how it is used.':'مواردی را که سنشال به خاطر می‌سپارد و نحوهٔ استفاده از آن‌ها را کنترل کنید.',
+    'Memory mode':'حالت حافظه','Save mode':'ذخیرهٔ حالت','Managed on PC':'مدیریت روی رایانه','Change this mode at any time. Your saved memories and sharing preferences are kept.':'این حالت را هر زمان تغییر دهید. خاطرات ذخیره‌شده و تنظیمات اشتراک‌گذاری شما حفظ می‌شوند.',
+    'Assisted is recommended for most users because you review suggestions before they become memories.':'حالت تأییدی برای بیشتر کاربران پیشنهاد می‌شود، زیرا پیش از ذخیرهٔ پیشنهادها می‌توانید آن‌ها را بررسی کنید.',
+    'Select a different mode, then save to apply it.':'حالت دیگری را انتخاب کنید، سپس برای اعمال آن ذخیره کنید.',
     'Nothing is remembered by default. Turn on memory when you are ready.':'به‌طور پیش‌فرض هیچ چیزی به خاطر سپرده نمی‌شود. هنگامی که آماده‌اید حافظه را فعال کنید.',
     'Save only what you explicitly add.':'فقط مواردی را ذخیره کن که صریحاً اضافه می‌کنید.','Review suggested preferences before saving.':'ترجیحات پیشنهادی را پیش از ذخیره بررسی کنید.','Save clearly stated, low-risk preferences automatically.':'ترجیحات واضح و کم‌خطر را خودکار ذخیره کن.','Do not use or learn memories.':'از خاطرات استفاده نکن و چیز تازه‌ای یاد نگیر.',
     'Saved memories':'خاطرات ذخیره‌شده','Awaiting review':'در انتظار بررسی','Your active model provider':'ارائه‌دهندهٔ مدل فعال شما','Current conversation':'گفتگوی کنونی','Use no memory for this conversation':'برای این گفتگو از حافظه استفاده نکن',
@@ -72,8 +76,8 @@
   const categories = {personal:'Personal',professional:'Professional',communication:'Communication',preferences:'Preferences',project:'Project',experience:'Experience'};
   const blank = () => ({version:1,revision:undefined,settings:{mode:'off',use:false,learn:false,allowedProviders:[],allowPhone:false},records:[],suggestions:[],noMemorySessions:[]});
   let memory = blank(), context = {}, used = null, sessionMode = null, confirmedProject = null, loaded = false, busy = false, loadError = '', requestSerial = 0, sessionSerial = 0;
-  let panel = 'overview', listQuery = '', suggestionQuery = '', scopeFilter = 'all', categoryFilter = 'all', editor = null, importDocument = null, importPage=0, importGlobalOnly=false, focusReturn = null, timer = 0, settingsDirty=false;
-  let dialog, main, nav, status, chip, settingsCard, menuButton, priorContextKey = '', idleRefresh=0;
+  let panel = 'overview', listQuery = '', suggestionQuery = '', scopeFilter = 'all', categoryFilter = 'all', editor = null, importDocument = null, importPage=0, importGlobalOnly=false, focusReturn = null, timer = 0, settingsDirty=false, overviewModeDraft=null;
+  let dialog, main, nav, status, chip, settingsCard, menuButton, homeMemory, priorContextKey = '', idleRefresh=0;
   function button(label, action, className = 'memory-button') {
     const b = tx('button', label, className); b.type = 'button'; b.addEventListener('click', action); return b;
   }
@@ -115,8 +119,8 @@
     const serial=++requestSerial;
     try{
       const data=normalize(await request('/workspace/memory/state'));
-      if(serial!==requestSerial)return; const wasLoaded=loaded;memory=data;loaded=true;clearRenderError();refreshChrome();if(dialog?.open&&(!settingsDirty&&(!editor||!wasLoaded)||open&&!editor))render();
-    }catch(error){if(serial!==requestSerial)return;loaded=false;loadError=error.message;refreshChrome();if(dialog?.open)render();}
+      if(serial!==requestSerial)return; const wasLoaded=loaded;memory=data;loaded=true;clearRenderError();refreshChrome();if(dialog?.open&&!settingsDirty&&(!editor||!wasLoaded))render();
+    }catch(error){if(serial!==requestSerial)return;loaded=false;loadError=error.message;refreshChrome();if(dialog?.open&&!settingsDirty)render();}
   }
   async function refreshSession() {
     const sid=context.sessionId||'', serial=++sessionSerial;
@@ -130,11 +134,11 @@
         const last=Array.isArray(result.lastUsed)?{records:result.lastUsed}:result.lastUsed;
         used={sessionId:sid,providerID:last.providerID||'',records:Array.isArray(last.records)?last.records.slice(0,24):[],count:Math.max(0,Number(last.count)||0)};
       }
-      refreshChrome();if(dialog?.open&&panel==='overview'&&!editor)render();
+      refreshChrome();if(dialog?.open&&panel==='overview'&&!editor&&!settingsDirty)render();
     }catch(error){
       if(serial!==sessionSerial)return;
       sessionMode=null;confirmedProject=null;if(remote()){loaded=false;loadError=error.message;}
-      refreshChrome();if(dialog?.open&&panel==='overview'&&!editor)render();
+      refreshChrome();if(dialog?.open&&panel==='overview'&&!editor&&!settingsDirty)render();
     }
   }
   function setBusy(value) {
@@ -152,7 +156,7 @@
     try{
       const reply=await request('/workspace/memory/mutate',{...body,sessionId:context.sessionId||undefined,directory:context.project||undefined,...(Number.isSafeInteger(memory.revision)?{revision:memory.revision}:{})});
       if(body.action==='export'){after?.(reply);setStatus(t(success||'Export downloaded.'));return true;}
-      memory=normalize(reply);loaded=true;clearRenderError();editor=null;importDocument=null;settingsDirty=false;after?.(reply);
+      memory=normalize(reply);loaded=true;clearRenderError();editor=null;importDocument=null;settingsDirty=false;overviewModeDraft=null;after?.(reply);
       if(['clear','delete','edit','settings','dismiss','import','approve'].includes(body.action))used=null;
       setBusy(false);refreshChrome();render();setStatus(t(success||'Memory saved.'));return true;
     }catch(error){setStatus(error.message,true);return false;}
@@ -161,6 +165,7 @@
   function actionButton(text, action, cls) { const b=button(text,action,cls);b.dataset.memoryMutation='';b.disabled=busy;return b; }
   function currentProject() { return confirmedProject||context.projectKey||null; }
   function currentNoMemory(){return Boolean(context.internal)||(sessionMode===null?memory.noMemorySessions.includes(context.sessionId):sessionMode);}
+  function conversationDisclosure(){return context.sessionId&&used&&used.sessionId===context.sessionId&&!currentNoMemory()?used:null;}
   async function toggleSession(checked,control) {
     if(busy||!context.sessionId)return;
     const sid=context.sessionId;++sessionSerial;control.disabled=true;setBusy(true);setStatus(t('Loading…'));
@@ -177,6 +182,10 @@
   function modeTitle(){
     if(!loaded)return 'Unavailable';
     if(currentNoMemory())return 'No memory';
+    return globalModeTitle();
+  }
+  function globalModeTitle(){
+    if(!loaded)return remote()?'Managed on PC':loadError?'Unavailable':'Loading…';
     if(memory.settings.mode==='off')return 'Off';
     if(memory.settings.use)return modeNames[memory.settings.mode]||'Manual';
     return memory.settings.learn?'Learning only':'Paused';
@@ -188,27 +197,36 @@
       const waiting=!remote()&&memory.suggestions.length;
       chip.setAttribute('aria-label',t('Review memory')+' · '+t(name)+(waiting?' · '+waiting+' '+t('Awaiting review'):''));
       chip.title=t('Personalization & Memory')+' — '+t(name)+(waiting?' · '+waiting+' '+t('Awaiting review'):'');
-      const count=Array.isArray(used?.records)?used.records.length:Number(used?.count)||0;
-      if(count&&used?.sessionId===context.sessionId&&!currentNoMemory()){const n=el('span',String(count),'memory-chip-count');n.setAttribute('aria-hidden','true');chip.append(n);}
+      const disclosure=conversationDisclosure(),count=Array.isArray(disclosure?.records)?disclosure.records.length:Number(disclosure?.count)||0;
+      if(count){const n=el('span',String(count),'memory-chip-count');n.setAttribute('aria-hidden','true');chip.append(n);}
       if(waiting){const dot=el('span',undefined,'memory-chip-pending');dot.setAttribute('aria-hidden','true');chip.append(dot);}
     }
-    if(settingsCard){settingsCard.replaceChildren(tx('span','Personalization & Memory'),tx('strong',name),tx('small','Personal context, on your terms'));settingsCard.hidden=remote();}
-    if(menuButton){const icon=el('span','◈');icon.setAttribute('aria-hidden','true');const text=el('span');text.append(tx('strong','Memory'),tx('small','Personal context, on your terms'));menuButton.replaceChildren(icon,text);}
+    const globalName=globalModeTitle();
+    if(settingsCard){settingsCard.replaceChildren(tx('span','Personalization & Memory'),tx('strong',globalName),tx('small','Personal context, on your terms'));settingsCard.hidden=remote();}
+    if(menuButton){const icon=el('span','◈');icon.setAttribute('aria-hidden','true');const text=el('span');text.append(tx('strong','Personal Memory'),el('small',t('Personal context, on your terms')+' · '+t(globalName)));menuButton.replaceChildren(icon,text);}
+    if(homeMemory){
+      const title=by('homeMemoryTitle'),description=by('homeMemoryDescription'),badge=by('homeMemoryStatus');
+      if(title)title.textContent=t('Personal Memory');
+      if(description)description.textContent=t('Personalize how Seneschal understands you');
+      if(badge)badge.textContent=t(globalName);
+      homeMemory.dataset.memoryOn=String(loaded&&memory.settings.mode!=='off'&&(memory.settings.use||memory.settings.learn));
+      homeMemory.title=t('Control what Seneschal remembers and how it is used.');
+    }
   }
   function updateContext(value={}) {
     const old=context;context={...context,...value};
     const key=JSON.stringify([context.sessionId||'',context.providerID||'',context.projectKey||context.project||'',Boolean(context.connected)]);
     if(old.sessionId!==context.sessionId||old.providerID!==context.providerID){used=null;sessionMode=null;if(old.sessionId!==context.sessionId)confirmedProject=null;}
-    if(key!==priorContextKey){priorContextKey=key;root.clearTimeout(timer);timer=root.setTimeout(()=>refreshSession(),120);refreshChrome();if(dialog?.open&&panel==='overview'&&!editor)render();}
+    if(key!==priorContextKey){priorContextKey=key;root.clearTimeout(timer);timer=root.setTimeout(()=>refreshSession(),120);refreshChrome();if(dialog?.open&&panel==='overview'&&!editor&&!settingsDirty)render();}
     if(dialog?.open&&panel==='privacy'&&!settingsDirty&&JSON.stringify(old.providers)!==JSON.stringify(context.providers))render();
   }
   function setUsed(value) {
-    if(!value||value.sessionId!==context.sessionId)return;
+    if(!context.sessionId||!value||value.sessionId!==context.sessionId)return;
     used={sessionId:value.sessionId,providerID:value.providerID||context.providerID||'',records:Array.isArray(value.records)?value.records.slice(0,24):[],count:Math.max(0,Number(value.usedCount??value.count)||0),note:typeof value.note==='string'?value.note:''};
-    refreshChrome();if(dialog?.open&&panel==='overview'&&!editor)render();if(!remote())root.setTimeout(()=>refresh(),1000);
+    refreshChrome();if(dialog?.open&&panel==='overview'&&!editor&&!settingsDirty)render();if(!remote())root.setTimeout(()=>refresh(),1000);
   }
   function confirmDiscard(){if(settingsDirty&&!root.confirm(t('Discard unsaved memory settings?')))return false;if(editor?.dirty&&!root.confirm(t('Discard unsaved memory edits?')))return false;return true;}
-  function switchPanel(value) {if(!confirmDiscard())return;panel=value;editor=null;importDocument=null;settingsDirty=false;render();}
+  function switchPanel(value) {if(!confirmDiscard())return;panel=value;editor=null;importDocument=null;settingsDirty=false;overviewModeDraft=null;render();}
   function titleBlock(title, description){const frag=el('div',undefined,'memory-section-heading');frag.append(tx('h3',title));if(description)frag.append(tx('p',description));return frag;}
   function note(text,cls='memory-note'){return tx('p',text,cls);}
   function mount() {
@@ -220,7 +238,7 @@
     const close=button('Close',()=>{if(confirmDiscard())dialog.close();},'memory-button memory-close');close.id='memoryClose';heading.append(head,close);
     nav=el('nav',undefined,'memory-nav');nav.setAttribute('aria-label',t('Memory'));
     main=el('div',undefined,'memory-main');main.id='memoryMain';status=el('p',undefined,'memory-status');status.id='memoryStatus';status.setAttribute('role','status');status.setAttribute('aria-live','polite');status.setAttribute('aria-atomic','true');
-    const foot=el('footer',undefined,'memory-footer');const privacy=tx('span','Privacy first');privacy.id='memoryPrivacyHint';const refreshBtn=button('Refresh',()=>refresh(true),'memory-button');refreshBtn.id='memoryRefresh';foot.append(privacy,refreshBtn);
+    const foot=el('footer',undefined,'memory-footer');const privacy=tx('span','Privacy first');privacy.id='memoryPrivacyHint';const refreshBtn=button('Refresh',()=>{if(settingsDirty){if(!confirmDiscard())return;settingsDirty=false;overviewModeDraft=null;}void refresh(true);},'memory-button');refreshBtn.id='memoryRefresh';foot.append(privacy,refreshBtn);
     dialog.append(heading,nav,main,status,foot);doc.body.append(dialog);
     dialog.addEventListener('close',()=>{editor=null;importDocument=null;const target=focusReturn?.isConnected&&focusReturn.getClientRects().length?focusReturn:chip;target?.focus?.({preventScroll:true});});
     dialog.addEventListener('cancel',event=>{if(!confirmDiscard())event.preventDefault();});
@@ -228,7 +246,8 @@
     doc.querySelector('.composer-top-actions')?.prepend(chip);
     settingsCard=button('Memory',event=>open(event.currentTarget),'setting-card interactive-setting');settingsCard.id='settingsMemoryButton';settingsCard.dataset.noI18n='';
     const grid=doc.querySelector('#settingsDialog .settings-grid');const instruction=by('openInstructionsButton');if(grid){if(instruction?.parentElement===grid)instruction.before(settingsCard);else grid.prepend(settingsCard);}
-    menuButton=button('Memory',event=>open(event.currentTarget),'');menuButton.id='workspaceMemoryButton';menuButton.dataset.noI18n='';const menu=by('workspaceQuickPanel');if(menu)menu.append(menuButton);
+    menuButton=button('Memory',event=>open(event.currentTarget),'');menuButton.id='workspaceMemoryButton';menuButton.dataset.noI18n='';menuButton.setAttribute('aria-haspopup','dialog');const menu=by('workspaceQuickPanel');if(menu){const access=by('workspaceManageAccess');if(access?.parentElement===menu)access.before(menuButton);else menu.append(menuButton);}
+    homeMemory=by('homeMemory');if(homeMemory){homeMemory.setAttribute('aria-haspopup','dialog');homeMemory.addEventListener('click',event=>open(event.currentTarget));}
     root.addEventListener('seneschal:languagechange',()=>{refreshChrome();render();});
     root.addEventListener('seneschal-activity',event=>{
       if(remote()||!['assisted','automatic'].includes(memory.settings.mode)||!memory.settings.learn)return;
@@ -239,7 +258,7 @@
     refreshChrome();void refresh();
   }
   function open(trigger, targetPanel) {
-    mount();focusReturn=trigger||doc.activeElement;panel=targetPanel||'overview';editor=null;importDocument=null;settingsDirty=false;
+    mount();focusReturn=trigger===menuButton?by('workspaceQuickButton')||trigger:trigger||doc.activeElement;panel=targetPanel||'overview';editor=null;importDocument=null;settingsDirty=false;overviewModeDraft=null;
     if(by('settingsDialog')?.open)by('settingsDialog').close();
     try {if(by('workspaceQuickPanel')?.matches(':popover-open'))by('workspaceQuickPanel').hidePopover();}catch{}
     if(!dialog.open)dialog.showModal();render();by('memoryClose')?.focus({preventScroll:true});void refresh(true);
@@ -259,15 +278,10 @@
   function renderOverview() {
     main.append(titleBlock('Overview','Memory is stored on this PC. Only relevant, permitted memories may be supplied to the selected model.'));
     if(remote())main.append(note('Memory is managed on the PC.'),note('Paired phone memory is available only when the PC owner has explicitly enabled it.'));
-    if(!remote()&&memory.settings.mode==='off'){
-      const card=el('section',undefined,'memory-welcome');card.append(tx('h3','Choose a memory mode'),tx('p','Nothing is remembered by default. Turn on memory when you are ready.'));
-      const row=el('div',undefined,'memory-actions');
-      row.append(actionButton('Start with assisted memory',()=>mutate({action:'settings',settings:{mode:'assisted',use:true,learn:true}},'Saved settings.'),'memory-button memory-primary'),actionButton('Enable manual memory',()=>mutate({action:'settings',settings:{mode:'manual',use:true,learn:false}},'Saved settings.')));
-      card.append(row);main.append(card);
-    }
     if(!remote()){
+      renderOverviewMode();
       const stats=el('div',undefined,'memory-stats');
-      for(const [n,caption] of [[memory.records.length,'Saved memories'],[memory.suggestions.length,'Awaiting review'],[t(modeTitle()),'Memory']]){const s=el('div',undefined,'memory-stat');s.append(el('strong',String(n)),tx('span',caption));stats.append(s);}main.append(stats);
+      for(const [n,caption] of [[memory.records.length,'Saved memories'],[memory.suggestions.length,'Awaiting review'],[t(globalModeTitle()),'Memory mode']]){const s=el('div',undefined,'memory-stat');s.append(el('strong',String(n)),tx('span',caption));stats.append(s);}main.append(stats);
     }
     const session=el('section',undefined,'memory-card');session.append(tx('h4','Current conversation'));
     session.append(el('p',t('Your active model provider')+': '+(context.providers?.find(p=>p.id===context.providerID)?.label||context.providerID||t('Not selected')),'memory-muted'));
@@ -278,17 +292,36 @@
       no.input.disabled=busy;no.input.addEventListener('change',()=>toggleSession(no.input.checked,no.input));session.append(no.wrap);
     }else session.append(note(context.sessionId?'No verified connection to the memory service. Your chat still works.':'Create or select a conversation to set its memory mode.'));
     main.append(session);
-    const disclosure=el('section',undefined,'memory-card');disclosure.append(tx('h4','Memory supplied to the latest request'));
-    if(used?.sessionId===context.sessionId&&!currentNoMemory()&&(used.records.length||used.count)){
-      if(used.providerID)disclosure.append(el('p',t('Model provider used')+': '+used.providerID,'memory-muted'));
-      if(remote()){disclosure.append(el('p',t('Record count')+': '+(used.count||used.records.length)));}else{
-        const list=el('ul',undefined,'memory-disclosure');for(const record of used.records){const li=el('li');li.append(el('strong',typeof record.text==='string'?record.text:t(categories[record.category]||'Memory')),el('small',t(record.scope==='project'?'Project':'Global')));list.append(li);}disclosure.append(list);
+    const disclosure=el('section',undefined,'memory-card'),activeDisclosure=conversationDisclosure();disclosure.append(tx('h4','Memory supplied to the latest request'));
+    if(activeDisclosure&&(activeDisclosure.records.length||activeDisclosure.count)){
+      if(activeDisclosure.providerID)disclosure.append(el('p',t('Model provider used')+': '+activeDisclosure.providerID,'memory-muted'));
+      if(remote()){disclosure.append(el('p',t('Record count')+': '+(activeDisclosure.count||activeDisclosure.records.length)));}else{
+        const list=el('ul',undefined,'memory-disclosure');for(const record of activeDisclosure.records){const li=el('li');li.append(el('strong',typeof record.text==='string'?record.text:t(categories[record.category]||'Memory')),el('small',t(record.scope==='project'?'Project':'Global')));list.append(li);}disclosure.append(list);
       }
     }else disclosure.append(note(context.internal?'This internal conversation never receives or learns memory.':'No confirmed memory use is available for this conversation yet.'));
-    if(used?.sessionId===context.sessionId&&used.note)disclosure.append(el('p',used.note,'memory-muted'));
+    if(activeDisclosure?.note)disclosure.append(el('p',activeDisclosure.note,'memory-muted'));
     main.append(disclosure);
     if(!remote()) {const actions=el('div',undefined,'memory-actions');actions.append(button('Review saved memory',()=>switchPanel('memories')),button('Review pending suggestions',()=>switchPanel('suggestions')),button('Open privacy settings',()=>switchPanel('privacy')));main.append(actions);}
     main.append(note('Memory does not erase earlier prompts or responses when turned off.'),note('Your decisions still control tool access. Memory never grants approvals.'));
+  }
+  function renderOverviewMode(){
+    const form=el('form',undefined,'memory-card memory-mode-form');
+    form.append(tx('h4','Memory mode'),note('Change this mode at any time. Your saved memories and sharing preferences are kept.'));
+    const choices=select(Object.entries(modeNames),overviewModeDraft||memory.settings.mode);choices.id='memoryOverviewMode';choices.disabled=busy;choices.dataset.memoryMutation='';
+    const description=tx('p',modeDescription[choices.value]||modeDescription.off,'memory-muted');description.id='memoryOverviewModeDescription';
+    const help=note('Select a different mode, then save to apply it.');help.id='memoryOverviewModeHelp';
+    choices.setAttribute('aria-describedby',description.id+' '+help.id);
+    const save=tx('button','Save mode','memory-button memory-primary');save.type='submit';save.id='memoryOverviewSaveMode';save.dataset.memoryMutation='';save.setAttribute('aria-describedby',help.id);
+    const controls=el('div',undefined,'memory-mode-controls');controls.append(label('Choose a memory mode',choices),save);form.append(controls,description);
+    if(memory.settings.mode==='off')form.append(note('Assisted is recommended for most users because you review suggestions before they become memories.'));
+    if(memory.learningSuppressed)form.append(note('Learning is currently paused by the host to protect forgotten memories.'));
+    form.append(help);
+    function update(){const dirty=choices.value!==memory.settings.mode;overviewModeDraft=dirty?choices.value:null;settingsDirty=dirty;description.textContent=t(modeDescription[choices.value]||modeDescription.off);save.disabled=busy||!dirty;}
+    choices.addEventListener('change',update);update();
+    form.addEventListener('submit',async event=>{event.preventDefault();if(busy||!settingsDirty)return;
+      // The host merges this one field; it owns the mode-specific learning/use defaults and suppression policy.
+      if(await mutate({action:'settings',settings:{mode:choices.value}},'Saved settings.'))by('memoryOverviewMode')?.focus({preventScroll:true});
+    });main.append(form);
   }
   function renderPrivacy(){
     main.append(titleBlock('Privacy & sharing','Your decisions still control tool access. Memory never grants approvals.'));

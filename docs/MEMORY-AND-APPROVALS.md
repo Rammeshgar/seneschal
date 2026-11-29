@@ -2,8 +2,8 @@
 
 ## Try memory
 
-1. Open **Memory** from the composer, Workspace, or Settings; choose **Assisted** to start (off by default).
-2. Choose whether Seneschal may use saved memories and suggest new ones. Choose the connected providers that may receive shared notes. No provider is opted in automatically.
+1. Open **Personal Memory** from Home, **Memory** from the composer, or the Workspace or Settings menus. Choose a memory mode directly in **Overview** and select **Save mode**. Assisted is recommended to start; memory is off by default.
+2. Change your choice from Overview whenever you like. Switching modes does not remove saved records or change provider-sharing preferences. Use **Privacy & sharing** for more detailed use/learning options, and to choose which connected providers may receive shared notes. No provider is opted in automatically.
 3. Add a preference manually, such as “I prefer concise answers.” To share it with selected cloud providers, choose Selected providers for that record; Local only keeps it eligible only for the verified app-managed local Bonsai model.
 4. For a project memory, select an ordinary conversation in that project's actual working directory. Global notes follow you between projects; project notes are only retrieved in that verified scope.
 5. Send an ordinary chat message. The memory indicator shows which approved notes were included. If no note is relevant, none is added. You can review or edit the notes in the Memory Center.

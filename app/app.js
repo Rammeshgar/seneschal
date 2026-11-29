@@ -1564,6 +1564,8 @@
   }
 
   async function openVsCode(resource = "") {
+    const tracked = els.vscodeDialog.open;
+    if (tracked) els.vscodeDialog.setAttribute('aria-busy','true');
     try {
       const result = await workspace("/workspace/vscode/open", { method: "POST", body: { directory: state.currentDirectory, resource, line: els.vscodeLine?.value || 1, column: els.vscodeColumn?.value || 1, newWindow: true } });
       if (els.vscodeDialog.open) els.vscodeDialog.close();
@@ -1573,16 +1575,18 @@
       if (els.vscodeDialog.open) { els.vscodeError.textContent = error.message; els.vscodeError.hidden = false; }
       else toast(`Could not open VS Code: ${error.message}`, "error");
       return null;
-    }
+    } finally { if (tracked) els.vscodeDialog.setAttribute('aria-busy','false'); }
   }
 
   async function installVsCodeCompanion() {
+    const tracked = els.vscodeDialog.open;
+    if (tracked) els.vscodeDialog.setAttribute('aria-busy','true');
     try {
       await workspace("/workspace/vscode/install-companion", { method: "POST", body: {} });
       toast("Installing the Seneschal button in VS Code. Reload VS Code once, then use the Seneschal status-bar button.");
     } catch (error) {
       els.vscodeError.textContent = error.message; els.vscodeError.hidden = false;
-    }
+    } finally { if (tracked) els.vscodeDialog.setAttribute('aria-busy','false'); }
   }
 
   function normalizeAgentBoard(board = {}) {
@@ -4469,9 +4473,11 @@
 
   async function addProject(event) {
     event.preventDefault();
+    if(event.submitter?.value==='cancel'){els.projectDialog.close('cancel');return;}
     const directory = toWslPath(els.projectPath.value);
     if (!directory) return;
     els.projectError.hidden = true;
+    els.projectDialog.setAttribute('aria-busy','true');
     try {
       await api("/path", { directory });
       if (!state.customDirectories.includes(directory)) state.customDirectories.push(directory);
@@ -4484,7 +4490,7 @@
     } catch (error) {
       els.projectError.textContent = `OpenCode could not open that folder. ${error.message}`;
       els.projectError.hidden = false;
-    }
+    } finally { els.projectDialog.setAttribute('aria-busy','false'); }
   }
 
   function openSettings() {
@@ -5059,8 +5065,6 @@
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") { event.preventDefault(); openCommands(); }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "n") { event.preventDefault(); newSession(); }
     });
-    [els.projectDialog, els.settingsDialog, els.archiveDialog, els.providerDialog, els.approvalDialog, els.chatGPTDialog, els.deleteDialog, els.deleteMessageDialog, els.deleteProjectDialog, $("#renameProjectDialog"), els.messageEditDialog, els.browserDialog, els.vscodeDialog, els.agentEditorDialog, els.agentBoardDialog, els.agentBoardHistoryDialog, els.commandDialog, els.protocolDialog].forEach((dialog) => dialog.addEventListener("click", (event) => { if (event.target === dialog) dialog.close(); }));
-    els.instructionDialog.addEventListener("click", (event) => { if (event.target === els.instructionDialog) closeInstructionStudio(); });
     document.addEventListener("visibilitychange", syncMotionState);
     document.addEventListener('visibilitychange', () => { if (document.hidden && state.conversationMode && window.SeneschalNvidiaVoice?.selected()) stopConversationMode(false); });
     window.addEventListener('beforeunload', () => window.SeneschalNvidiaVoice?.stop());
@@ -5248,9 +5252,84 @@
     ['activitySearchMode', 'Choose whether the history search checks titles and projects, or the recorded conversation text.'],
     ['activityStatus', 'Filter by the status saved in history. It may differ from a task’s current live state.'],
     ['activitySearchSubmit', 'Search the local history using these filters. This does not ask the AI a question.'],
-    ['activityStartup', 'Start the existing history service on future Seneschal launches. This does not enable Windows startup or immediately start the service.']
+    ['activityStartup', 'Start the existing history service on future Seneschal launches. This does not enable Windows startup or immediately start the service.'],
+    ['creatorOpen creatorManage homeCreator', 'Open Creator to build features, organize installed panels or customize your workspace layout.'],
+    ['workspaceQuickButton', 'Open shortcuts to Creator, Personal Memory, access levels and guides without leaving your chat.'],
+    ['homeMemory memoryIndicator settingsMemoryButton', 'Manage your saved preferences, learning mode and which model providers may receive permitted memories.'],
+    ['homeManageAccess', 'Review available tools and approval levels. This does not decide an individual waiting permission request.'],
+    ['memoryRefresh', 'Reload saved memory and its current settings from the PC. Refreshing does not ask a model to learn anything.'],
+    ['memoryOverviewMode', 'Choose how Memory learns and uses your preferences. The selected mode takes effect when you save it.'],
+    ['memoryOverviewSaveMode', 'Save the selected memory mode without changing saved memories or provider-sharing preferences.'],
+    ['memoryEditorText', 'Write one concise preference or fact to remember. Avoid passwords, API keys and other sensitive data.'],
+    ['workspaceLayoutReset', 'Restore the standard workspace layout. Your conversations and other installed features are kept.'],
+    ['workspacePreviewSave', 'Save and activate the workspace design you are previewing. Review the visible layout before confirming.'],
+    ['workspacePreviewUndo', 'End the temporary design preview and return to the previous workspace layout without saving it.'],
+    ['creatorWorkspaceEdit creatorViewerEdit', 'Open this installed feature in Creator to edit and preview its next version before saving.'],
+    ['creatorWorkspaceDelete creatorViewerDelete', 'Review the confirmation for deleting this feature, its saved inputs and version history. Other features and chats stay intact.'],
+    ['creatorDeleteConfirm', 'Permanently delete this selected feature, its saved data and version history. Other features, chats and files are kept.'],
+    ['atmosphereFollowTheme', 'Let the wallpaper’s color story follow the interface’s Day or Night theme again.'],
+    ['approvalVoiceAlerts', 'Use a local device voice to announce that an approval is waiting. Request details are not spoken.'],
+    ['approvalRetryButton', 'Retry reading the saved access level from the PC. Nothing is changed or approved by this retry.'],
+    ['aresDockLeft', 'Dock the mascot in the left sidebar so it has its own space rather than floating above the chat.'],
+    ['creatorGuide guideOpen', 'Open the built-in guides to learn how workspace features work without sending a model request.'],
+    ['creatorTargetManage', 'Browse and manage installed features and saved workspace designs. Opening this view does not change them.'],
+    ['creatorTargetPanel', 'Build a panel such as a calculator, note or checklist, then review its preview before installing.'],
+    ['creatorTargetWorkspace', 'Design the entire workspace, including its layout, appearance and visible sections. Preview before saving.'],
+    ['creatorModelSearch', 'Filter the models available for Creator by model or provider name. This does not change your current chat model.'],
+    ['creatorModelSearchClear', 'Clear the Creator model search and show the connected models again. Your chosen model stays selected.'],
+    ['creatorModel', 'Choose a model specifically for generating Creator previews, or use the current chat model. Normal provider limits and charges apply.'],
+    ['creatorNew', 'Clear the current Creator draft to start a new feature or design. Installed versions stay unchanged.'],
+    ['creatorRequest', 'Describe the feature or layout you want. Creator sends the description and its current document to the chosen model when you generate.'],
+    ['creatorPlacement', 'Choose where the feature will appear after installation, such as a sidebar, the home screen or workspace navigation.'],
+    ['creatorGenerate', 'Ask the selected model to generate a Creator preview. Nothing is installed yet; model allowance and charges may apply.'],
+    ['creatorTemplate', 'Choose a ready-made feature template to preview and customize without a model request.'],
+    ['creatorSample', 'Load and validate the selected template as a draft. Nothing is installed unless you save it.'],
+    ['workspacePreset', 'Choose a starting layout for the design controls. Your actual workspace stays unchanged until preview or save.'],
+    ['workspaceReview', 'Validate the current design and preview its layout in the workspace before committing to it.'],
+    ['workspaceUseDefault', 'Fill the design controls with the standard layout and appearance values. Review them before saving.'],
+    ['creatorSource', 'Edit the structured Creator document directly. Validate changes before installing, and avoid including sensitive data.'],
+    ['creatorValidate', 'Check the feature or design document and show what would be installed. This does not call the model again or activate it.'],
+    ['creatorInstall', 'Install or update the validated feature or save the validated workspace design. Review the preview first.'],
+    ['creatorRefresh', 'Reload the installed feature and design list. This does not regenerate or reinstall them.'],
+    ['creatorFeatureSearch', 'Find installed features and designs by name or placement. This filters the list without changing its contents.'],
+    ['panelSizesOpen', 'Adjust the width of either sidebar on this device, or reset its width to the usual size.'],
+    ['panelSizesClose', 'Close the panel-size controls and keep the current sidebar widths on this device.'],
+    ['leftPanelWidth', 'Adjust the projects sidebar’s width on this device. Its layout still adapts to a smaller screen.'],
+    ['rightPanelWidth', 'Adjust the Agent Context sidebar’s width on this device. Its layout still adapts to a smaller screen.'],
+    ['panelSizesReset', 'Restore both sidebar widths to their default sizes on this device. Your features and conversations are kept.'],
+    ['guideSearch', 'Search the built-in help topics by name or keyword. Searching is local and makes no AI request.']
   ];
   const catalog = Object.freeze(Object.fromEntries(groups.flatMap(([ids, copy]) => ids.split(' ').map(id => [id, copy]))));
+  const workspaceFields = Object.freeze({
+    leftWidth: 'Set the projects sidebar width in this workspace design. Preview the result before saving.',
+    rightWidth: 'Set the Agent Context sidebar width in this workspace design. Preview the result before saving.',
+    contentWidth: 'Set the maximum width of the main conversation and home content in this design.',
+    density: 'Choose compact, comfortable or spacious spacing for the workspace design.',
+    font: 'Choose the heading typography and overall text style used by this workspace design.',
+    radius: 'Choose how rounded the cards, buttons and panels will look in this workspace design.',
+    accent: 'Choose the interface’s accent color for this design. Preview and check its readability in both themes.',
+    nightBase: 'Choose the base material color of the night theme for this workspace design.',
+    dayBase: 'Choose the base material color of the day theme for this workspace design.',
+    homeTitle: 'Customize the heading on the workspace home screen. Leave it blank to follow the selected theme.',
+    homeTagline: 'Write a personal welcome line for the workspace home screen. It is not sent as a chat instruction.',
+    homeDescription: 'Edit the introductory text shown on the workspace home screen.',
+    showSearch: 'Show or hide the header search in this design. The Ctrl K search shortcut remains available.',
+    showQuickCards: 'Choose whether the home screen shows its shortcut cards. This does not remove your installed features.',
+    showProjects: 'Choose whether the projects list is visible in this design. Your projects and folders stay intact.',
+    showPinned: 'Choose whether pinned sessions are visible in this design. Your pins and saved sessions are kept.',
+    showSessions: 'Choose whether the saved conversation list is visible in this design. Conversation history is kept.',
+    showPulse: 'Choose whether workspace pulse is visible. Hiding it does not pause engine or task activity.',
+    companionOrder: 'Choose whether the mascot or workspace pulse appears first in the sidebar.'
+  });
+  const workspaceSections = Object.freeze({
+    tools: 'Show or hide the Active tools section. This does not grant or revoke tool access.',
+    browser: 'Show or hide the Agent browser section. It does not start or stop browser tasks.',
+    creative: 'Show or hide the Creative bridge section without changing Blender connections or running tasks.',
+    code: 'Show or hide the Code workspace section. Your project files and editor are unchanged.',
+    paid: 'Show or hide the Paid API guard summary. Your provider limits and billing are unchanged.',
+    providers: 'Show or hide the Providers section. Your connected AI accounts and available models remain unchanged.',
+    log: 'Show or hide the Protocol log section without clearing the recorded events.'
+  });
   const nativeTitles = new WeakMap();
   const sections = {
     permissions: 'Review when the assistant must ask before using tools. A waiting permission request still needs your explicit decision.',
@@ -5349,7 +5428,7 @@
     if (!node?.matches) return '';
     if(node.closest('[data-inline-help]'))return node.querySelector?.('small')?.textContent || node.getAttribute('aria-label') || 'Close this menu.';
     if (node.matches('label')) { const input = node.control || node.querySelector('input,select,textarea'); return input ? describe(input) : ''; }
-    let copy = catalog[node.id] || '';
+    let copy = catalog[node.id] || workspaceFields[node.dataset?.workspaceField] || workspaceSections[node.dataset?.workspaceSection] || '';
     if (!copy) for (const [selector, value] of rules) if (node.matches(selector)) { copy = typeof value === 'function' ? value(node) : value; break; }
     const label = (root.SeneschalI18n?.sourceLabel(node) || node.getAttribute('aria-label') || node.textContent || '').replace(/\s+/g, ' ').trim();
     if (!copy && node.matches('button') && (/^(close|cancel|keep\b|×$|back\b)/i.test(label) || /^(close|cancel|maintenanceClose)/i.test(node.id))) copy = 'Close this panel without confirming its pending action. Changes already saved are not undone.';
@@ -5391,44 +5470,79 @@
   function install(doc = root.document) {
     if (!doc || doc.documentElement.dataset.featureHelpReady === 'true') return null;
     doc.documentElement.dataset.featureHelpReady = 'true';
-    const bubble = doc.createElement('div'); bubble.id = 'seneschalFeatureHelp'; bubble.className = 'feature-help-tooltip'; bubble.setAttribute('role', 'tooltip'); bubble.setAttribute('popover', 'manual'); bubble.hidden = true;
-    let current = null, timer = 0, focusTimer = 0, closeTimer = 0, frame = 0, press = null, blocked = null, mode = '', disposed = false, pointerFocus = false, focusRecovery = null;
+    const bubble = doc.createElement('div'); bubble.id = 'seneschalFeatureHelp'; bubble.className = 'feature-help-tooltip'; bubble.setAttribute('role', 'tooltip'); bubble.setAttribute('popover', 'manual'); bubble.setAttribute('aria-hidden', 'true'); bubble.hidden = true;
+    const reducedMotion = root.matchMedia?.('(prefers-reduced-motion: reduce)');
+    let current = null, leaving = null, hoverNode = null, timer = 0, focusTimer = 0, closeTimer = 0, exitTimer = 0, frame = 0, press = null, blocked = null, mode = '', disposed = false, pointerFocus = false, focusRecovery = null;
     const cleanup = [];
     const on = (target, type, fn, options) => { target.addEventListener(type, fn, options); cleanup.push(() => target.removeEventListener(type, fn, options)); };
     const target = event => { const node = event.target?.closest?.(selector); return node && !node.closest('[data-inline-help]') && !bubble.contains(node) && describe(node) ? node : null; };
-    function unlink() {
-      if (!current) return;
-      const ids = (current.getAttribute('aria-describedby') || '').split(/\s+/).filter(id => id && id !== bubble.id);
-      if (ids.length) current.setAttribute('aria-describedby', ids.join(' ')); else current.removeAttribute('aria-describedby');
+    function unlink(node) {
+      if (!node) return;
+      const ids = (node.getAttribute('aria-describedby') || '').split(/\s+/).filter(id => id && id !== bubble.id);
+      if (ids.length) node.setAttribute('aria-describedby', ids.join(' ')); else node.removeAttribute('aria-describedby');
     }
-    function hide() {
-      root.clearTimeout(timer); root.clearTimeout(focusTimer); root.clearTimeout(closeTimer); root.cancelAnimationFrame(frame); timer = focusTimer = closeTimer = frame = 0;
-      unlink(); current = null; mode = ''; focusRecovery = null;
-      if (bubble.matches(':popover-open')) bubble.hidePopover(); bubble.hidden = true;
+    function link(node) {
+      const ids = new Set((node.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean)); ids.add(bubble.id); node.setAttribute('aria-describedby', [...ids].join(' '));
+    }
+    function cancelHover() { root.clearTimeout(timer); timer = 0; hoverNode = null; }
+    function cancelClose() { root.clearTimeout(closeTimer); closeTimer = 0; }
+    function finishHide() {
+      root.clearTimeout(exitTimer); exitTimer = 0; leaving = null;
+      bubble.classList.remove('is-visible', 'is-closing'); bubble.setAttribute('aria-hidden', 'true');
+      if (bubble.matches(':popover-open')) bubble.hidePopover();
+      bubble.hidden = true;
+    }
+    function hide(immediate = false, keepPendingHover = false) {
+      if (!keepPendingHover) cancelHover();
+      root.clearTimeout(focusTimer); cancelClose(); root.cancelAnimationFrame(frame); focusTimer = frame = 0;
+      const previous = current; unlink(previous); current = null; mode = ''; focusRecovery = null;
+      // Navigation, activation or a disappearing native layer must never leave a visual ghost.
+      if (immediate || reducedMotion?.matches) { finishHide(); return; }
+      if (leaving) return;
+      if (!previous || bubble.hidden || !bubble.classList.contains('is-visible')) { finishHide(); return; }
+      leaving = previous; bubble.setAttribute('aria-hidden', 'true');
+      // Release the trigger immediately; the fading popover is visual-only and cannot catch a click.
+      bubble.classList.add('is-closing'); bubble.classList.remove('is-visible');
+      exitTimer = root.setTimeout(finishHide, 180);
+    }
+    function available(node) {
+      if (disposed || !node?.isConnected || node.closest('[data-inline-help]') || !node.getClientRects().length) return false;
+      const modal = doc.activeElement?.closest('dialog:modal');
+      return !modal || modal.contains(node);
     }
     function show(node, nextMode) {
-      if (disposed || !node?.isConnected || node.closest('[data-inline-help]') || !node.getClientRects().length) return;
-      hide(); current = node; mode = nextMode;
-      const copy = describe(node); if (!copy) { hide(); return; }
+      if (!available(node)) return;
+      cancelHover(); cancelClose();
+      if (current === node) { mode = nextMode; return; }
+      // Returning to this anchor during its exit reverses the same transition instead of flashing.
+      if (leaving === node && !bubble.hidden) {
+        root.clearTimeout(exitTimer); exitTimer = 0; leaving = null; current = node; mode = nextMode; link(node);
+        bubble.classList.remove('is-closing'); bubble.setAttribute('aria-hidden', 'false'); bubble.classList.add('is-visible'); return;
+      }
+      hide(true); current = node; mode = nextMode;
+      const copy = describe(node); if (!copy) { hide(true); return; }
       if (node.hasAttribute('title')) { nativeTitles.set(node, node.getAttribute('title')); node.removeAttribute('title'); }
       bubble.textContent = copy;
       const layer = node.closest('dialog[open],[popover]:popover-open') || doc.body;
       layer.append(bubble); bubble.hidden = false; bubble.style.visibility = 'hidden';
       bubble.style.maxWidth = `${Math.min(310, Math.max(40, (root.visualViewport?.width || root.innerWidth) - 16))}px`;
       bubble.style.maxHeight = `${Math.min(190, Math.max(40, (root.visualViewport?.height || root.innerHeight) - 16))}px`;
-      const ids = new Set((node.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean)); ids.add(bubble.id); node.setAttribute('aria-describedby', [...ids].join(' '));
+      link(node);
       frame = root.requestAnimationFrame(() => {
         frame = 0; if (!current || bubble.hidden) return;
+        if (!available(current)) { hide(true); return; }
         // A native dialog/popover may still be opening when it focuses a control.
         // Open our nested, non-focus-taking layer only after that operation ends.
         const readyLayer = current.closest('dialog[open],[popover]:popover-open') || doc.body;
         if (bubble.parentElement !== readyLayer) readyLayer.append(bubble);
         if (typeof bubble.showPopover === 'function' && !bubble.matches(':popover-open')) bubble.showPopover();
         const viewport = root.visualViewport, left = viewport?.offsetLeft || 0, top = viewport?.offsetTop || 0, width = viewport?.width || root.innerWidth, height = viewport?.height || root.innerHeight;
-        const anchor = current.getBoundingClientRect(), rect = bubble.getBoundingClientRect();
+        // Use untransformed dimensions for placement, then animate compositor properties only.
+        const anchor = current.getBoundingClientRect(), rect = { width: bubble.offsetWidth, height: bubble.offsetHeight };
         let x = Math.max(left + 8, Math.min(anchor.left + anchor.width / 2 - rect.width / 2, left + width - rect.width - 8));
         const below = anchor.bottom + 8;
-        let y = below + rect.height <= top + height - 8 ? below : Math.max(top + 8, anchor.top - rect.height - 8);
+        let placement = below + rect.height <= top + height - 8 ? 'below' : 'above';
+        let y = placement === 'below' ? below : Math.max(top + 8, anchor.top - rect.height - 8);
         const compactToggle = current.matches('.panel-toggle') && current.closest('.left-panel-collapsed > .sidebar, .right-panel-collapsed .inspector');
         const compactRail = compactToggle || current.closest('.compact-nav') || (current.parentElement?.classList.contains('sidebar-footer') && current.closest('.left-panel-collapsed'));
         if (compactRail) {
@@ -5436,31 +5550,45 @@
           const beside = rightRail ? anchor.left - rect.width - 10 : anchor.right + 10;
           x = Math.max(left + 8, Math.min(beside, left + width - rect.width - 8));
           y = Math.max(top + 8, Math.min(anchor.top + (anchor.height - rect.height) / 2, top + height - rect.height - 8));
+          placement = rightRail ? 'left' : 'right';
         }
+        bubble.dataset.placement = placement;
         bubble.style.left = `${Math.round(x)}px`; bubble.style.top = `${Math.round(y)}px`; bubble.style.visibility = 'visible';
+        // Commit the placement before the visible state so both entry and exit animate once.
+        bubble.setAttribute('aria-hidden', 'false'); bubble.classList.add('is-visible');
       });
     }
-    function cancelPress() { if (press) root.clearTimeout(press.timer); press = null; }
+    function cancelPress(blockActivation = false) {
+      if (press) { root.clearTimeout(press.timer); if (blockActivation && press.shown) blocked = { node: press.node, until: Date.now() + 1200 }; } press = null;
+    }
+    function closeAfterHover() {
+      cancelClose(); const node = current;
+      if (mode === 'hover' && node) closeTimer = root.setTimeout(() => { closeTimer = 0; if (current === node && mode === 'hover') hide(false, true); }, 135);
+    }
     on(doc, 'pointerover', event => {
       if (event.pointerType === 'touch' || event.pointerType === 'pen') return;
-      if (bubble.contains(event.target)) { root.clearTimeout(closeTimer); return; }
+      if (bubble.contains(event.target)) { if (!leaving) { cancelHover(); cancelClose(); } return; }
       const node = target(event); if (!node || node.contains(event.relatedTarget)) return;
-      root.clearTimeout(timer); timer = root.setTimeout(() => show(node, 'hover'), 400);
+      cancelHover();
+      if (node === current) { cancelClose(); return; }
+      if (node === leaving) { show(node, 'hover'); return; }
+      hoverNode = node; timer = root.setTimeout(() => { if (hoverNode === node) show(node, 'hover'); }, 400);
     }, true);
     on(doc, 'pointerout', event => {
+      if (event.pointerType === 'touch' || event.pointerType === 'pen') return;
       const node = target(event); if (node?.contains(event.relatedTarget) || bubble.contains(event.relatedTarget)) return;
-      root.clearTimeout(timer);
-      if (mode === 'hover' && (!current || !current.contains(doc.activeElement))) closeTimer = root.setTimeout(hide, 160);
+      if (node && node === hoverNode) cancelHover();
+      if (node && node === current) closeAfterHover();
     }, true);
-    on(bubble, 'pointerenter', () => root.clearTimeout(closeTimer));
-    on(bubble, 'pointerleave', () => { if (mode === 'hover' && !current?.contains(doc.activeElement)) closeTimer = root.setTimeout(hide, 160); });
-    on(doc, 'focusin', event => { if (pointerFocus) return; const node = target(event); if (node) show(node, 'focus'); else if (!bubble.contains(event.target)) hide(); }, true);
+    on(bubble, 'pointerenter', () => cancelClose());
+    on(bubble, 'pointerleave', () => closeAfterHover());
+    on(doc, 'focusin', event => { if (pointerFocus) return; const node = target(event); if (node && !node.matches('dialog h2[tabindex="-1"],dialog h3[tabindex="-1"]')) show(node, 'focus'); else if (!bubble.contains(event.target)) hide(); }, true);
     on(doc, 'focusout', event => { if (current?.contains(event.target) && !current.contains(event.relatedTarget) && !bubble.contains(event.relatedTarget)) hide(); }, true);
     on(doc, 'pointerdown', event => {
-      if (bubble.contains(event.target)) return;
+      if (bubble.contains(event.target)) { cancelClose(); return; }
       pointerFocus = true;
       blocked = null;
-      hide(); cancelPress();
+      hide(true); cancelPress();
       if (!['touch', 'pen'].includes(event.pointerType) || event.isPrimary === false || (event.button !== undefined && event.button !== 0)) return;
       const node = target(event);
       // Preserve native text selection, sliders, camera/drag gestures and link menus.
@@ -5470,7 +5598,7 @@
     }, true);
     on(doc, 'pointermove', event => {
       if (!press) return;
-      if (event.pointerId !== press.id || Math.hypot(event.clientX - press.x, event.clientY - press.y) > 10) { if (press.shown) hide(); cancelPress(); }
+      if (event.pointerId !== press.id || Math.hypot(event.clientX - press.x, event.clientY - press.y) > 10) { if (press.shown) hide(true); cancelPress(true); }
     }, { capture: true, passive: true });
     on(doc, 'pointerup', event => {
       root.setTimeout(() => { pointerFocus = false; }, 0);
@@ -5478,50 +5606,60 @@
       if (press.shown) { blocked = { node: press.node, until: Date.now() + 1200 }; event.preventDefault(); }
       cancelPress();
     }, true);
-    on(doc, 'pointercancel', () => { if (press?.shown) blocked = { node: press.node, until: Date.now() + 1200 }; cancelPress(); if (mode === 'hold') hide(); }, true);
+    on(doc, 'pointercancel', () => { pointerFocus = false; cancelPress(true); if (mode === 'hold') hide(true); }, true);
     on(doc, 'contextmenu', event => { if (press && press.node.contains(event.target)) event.preventDefault(); }, true);
     on(doc, 'click', event => {
       if (blocked && Date.now() <= blocked.until && blocked.node.contains(event.target) && event.detail !== 0) {
         blocked = null; event.preventDefault(); event.stopImmediatePropagation(); return;
       }
-      blocked = null; if (!bubble.contains(event.target)) hide();
+      blocked = null; if (!bubble.contains(event.target)) hide(true);
     }, true);
     on(doc, 'keydown', event => {
       pointerFocus = false;
-      if (event.key === 'Escape' && current) { event.preventDefault(); event.stopImmediatePropagation(); hide(); cancelPress(); }
-      else if (['Enter', ' ', 'Tab', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'].includes(event.key)) { cancelPress(); if (event.key !== 'Tab') hide(); }
+      if (event.key === 'Escape' && (current || leaving)) { event.preventDefault(); event.stopImmediatePropagation(); hide(true); cancelPress(true); }
+      else if (['Enter', ' ', 'Tab', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'].includes(event.key)) { cancelPress(true); if (event.key !== 'Tab') hide(true); }
     }, true);
     on(doc, 'scroll', event => {
       if (bubble.contains(event.target)) return;
       const focused = mode === 'focus' ? current : focusRecovery;
-      hide(); cancelPress();
+      hide(true); cancelPress(true);
       if (!pointerFocus && focused?.contains(doc.activeElement)) {
         focusRecovery = focused;
         focusTimer = root.setTimeout(() => { if (focused.contains(doc.activeElement)) show(focused, 'focus'); }, 120);
       }
     }, { capture: true, passive: true });
-    on(root, 'resize', () => { hide(); cancelPress(); });
-    on(root, 'seneschal:languagechange', () => { hide(); cancelPress(); });
-    on(root, 'blur', () => { hide(); cancelPress(); });
-    on(root.visualViewport || root, 'resize', hide);
-    on(doc, 'visibilitychange', () => { if (doc.hidden) { hide(); cancelPress(); } });
-    on(doc, 'input', () => { hide(); cancelPress(); }, true);
+    on(root, 'resize', () => { hide(true); cancelPress(true); });
+    on(root, 'seneschal:languagechange', () => { hide(true); cancelPress(true); });
+    on(root, 'blur', () => { pointerFocus = false; hide(true); cancelPress(true); });
+    on(root.visualViewport || root, 'resize', () => { hide(true); cancelPress(true); });
+    on(doc, 'visibilitychange', () => { if (doc.hidden) { pointerFocus = false; hide(true); cancelPress(true); } });
+    on(doc, 'input', () => { hide(true); cancelPress(true); }, true);
+    // Popover state is not a DOM attribute; close its nested help before it becomes an orphan.
+    on(doc, 'toggle', event => {
+      const layer = event.target, anchor = current || leaving;
+      if (layer === bubble || !layer.matches?.('dialog,[popover]')) return;
+      if ((event.newState === 'closed' && (layer.contains(bubble) && !bubble.hidden || layer.contains(hoverNode))) ||
+          (event.newState === 'open' && (anchor && !layer.contains(anchor) || hoverNode && !layer.contains(hoverNode)))) { hide(true); cancelPress(true); }
+    }, true);
+    if (reducedMotion?.addEventListener) on(reducedMotion, 'change', () => { if (reducedMotion.matches && leaving) finishHide(); });
     const observer = new root.MutationObserver(records => {
-      if (current && (!current.isConnected || records.some(record => {
-        if (record.target === current && record.attributeName === 'title' && !current.hasAttribute('title')) return false;
-        if (record.target === current) return true;
-        if (!record.target.contains?.(current)) return false;
+      const anchor = current || leaving;
+      if (anchor && (!anchor.isConnected || records.some(record => {
+        if (record.target === anchor && record.attributeName === 'title' && !anchor.hasAttribute('title')) return false;
+        if (record.target === anchor) return true;
+        if (!record.target.contains?.(anchor)) return false;
         return record.attributeName === 'class' || (record.attributeName === 'hidden' && record.target.hidden) || (record.attributeName === 'open' && !record.target.open);
-      }))) hide();
+      }))) hide(true);
+      if (hoverNode && !hoverNode.isConnected) cancelHover();
       if (press && !press.node.isConnected) cancelPress();
     });
     observer.observe(doc.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['hidden', 'open', 'class', 'disabled', 'aria-pressed', 'aria-label', 'title'] });
-    const dispose = () => { if (disposed) return; disposed = true; hide(); cancelPress(); observer.disconnect(); cleanup.forEach(fn => fn()); bubble.remove(); delete doc.documentElement.dataset.featureHelpReady; };
+    const dispose = () => { if (disposed) return; disposed = true; hide(true); cancelPress(); observer.disconnect(); cleanup.forEach(fn => fn()); bubble.remove(); delete doc.documentElement.dataset.featureHelpReady; };
     on(root, 'pagehide', event => { if (!event.persisted) dispose(); });
-    root.SeneschalFeatureHelp.hide = hide;
-    return { hide, dispose, describe, tooltip: bubble };
+    root.SeneschalFeatureHelp.hide = () => hide(true);
+    return { hide: root.SeneschalFeatureHelp.hide, dispose, describe, tooltip: bubble };
   }
-  root.SeneschalFeatureHelp = { catalog, sections, rules, describe, install };
+  root.SeneschalFeatureHelp = { catalog, workspaceFields, workspaceSections, sections, rules, describe, install };
   if (root.document) install(root.document);
 })(typeof window !== 'undefined' ? window : globalThis);
 
@@ -6212,11 +6350,91 @@ No waiting approvals|هیچ درخواست اجازه‌ای منتظر نیست
     activitySearchMode: 'انتخاب کنید تاریخچه بر اساس عنوان و پروژه جست‌وجو شود یا متن ثبت‌شدهٔ گفت‌وگو.',
     activityStatus: 'بر اساس وضعیت ثبت‌شده در تاریخچه فیلتر کنید. ممکن است با وضعیت زندهٔ کار فرق داشته باشد.',
     activitySearchSubmit: 'تاریخچهٔ محلی را با این فیلترها جست‌وجو کنید. این کار پرسش از هوش مصنوعی نیست.',
-    activityStartup: 'سرویس تاریخچهٔ موجود را در اجرای بعدی Seneschal شروع کنید. این گزینه راه‌اندازی Windows را تغییر نمی‌دهد و سرویس را همین حالا شروع نمی‌کند.'
+    activityStartup: 'سرویس تاریخچهٔ موجود را در اجرای بعدی Seneschal شروع کنید. این گزینه راه‌اندازی Windows را تغییر نمی‌دهد و سرویس را همین حالا شروع نمی‌کند.',
+    creatorOpen: 'سازنده را باز کنید تا ابزار تازه بسازید، پنل‌های نصب‌شده را سامان دهید یا چیدمان فضای کارتان را سفارشی کنید.',
+    workspaceQuickButton: 'میان‌برهای سازنده، حافظهٔ شخصی، سطح دسترسی و راهنما را بدون ترک گفت‌وگو باز کنید.',
+    homeMemory: 'ترجیحات ذخیره‌شده، حالت یادگیری و ارائه‌دهندگانی را که اجازهٔ دریافت خاطرات مجاز دارند مدیریت کنید.',
+    homeManageAccess: 'ابزارهای در دسترس و سطح اجازه‌ها را بررسی کنید. این کار دربارهٔ درخواست منتظر اجازه تصمیم نمی‌گیرد.',
+    memoryRefresh: 'حافظه و تنظیمات فعلی آن را از رایانه دوباره بارگذاری کنید. تازه‌سازی از مدل نمی‌خواهد چیزی یاد بگیرد.',
+    memoryOverviewMode: 'روش یادگیری و استفاده از ترجیحات توسط حافظه را انتخاب کنید. پس از ذخیره اعمال می‌شود.',
+    memoryOverviewSaveMode: 'حالت انتخابی حافظه را بدون تغییر خاطرات ذخیره‌شده یا تنظیمات اشتراک ارائه‌دهنده ذخیره کنید.',
+    memoryEditorText: 'یک ترجیح یا واقعیت کوتاه برای نگه‌داری بنویسید. رمز، کلید API و اطلاعات حساس را وارد نکنید.',
+    workspaceLayoutReset: 'چیدمان استاندارد فضای کار را برگردانید. گفت‌وگوها و ابزارهای نصب‌شدهٔ دیگر حفظ می‌شوند.',
+    workspacePreviewSave: 'طرح پیش‌نمایش فعلی فضای کار را ذخیره و فعال کنید. پیش از تأیید نتیجهٔ دیداری را بررسی کنید.',
+    workspacePreviewUndo: 'پیش‌نمایش موقت طرح را پایان دهید و بدون ذخیره به چیدمان قبلی برگردید.',
+    creatorWorkspaceEdit: 'ابزار نصب‌شده را در سازنده باز کنید تا نسخهٔ بعدی را پیش از ذخیره ویرایش و بررسی کنید.',
+    creatorWorkspaceDelete: 'تأیید حذف این ابزار، ورودی‌های ذخیره‌شده و تاریخچهٔ نسخه‌هایش را بررسی کنید. ابزارها و گفت‌وگوهای دیگر حفظ می‌شوند.',
+    creatorDeleteConfirm: 'ابزار انتخابی، داده‌های ذخیره‌شده و تاریخچهٔ نسخه‌های آن را برای همیشه حذف کنید. ابزارها، گفت‌وگوها و فایل‌های دیگر حفظ می‌شوند.',
+    atmosphereFollowTheme: 'داستان رنگی پس‌زمینه دوباره از حالت روز یا شب رابط پیروی کند.',
+    approvalVoiceAlerts: 'با صدای محلی دستگاه اعلام کنید که اجازه‌ای منتظر است. جزئیات درخواست خوانده نمی‌شود.',
+    approvalRetryButton: 'خواندن سطح دسترسی ذخیره‌شده از رایانه را دوباره امتحان کنید. با این تلاش چیزی تغییر یا تأیید نمی‌شود.',
+    aresDockLeft: 'شخصیت را به نوار کناری چپ منتقل کنید تا به‌جای شناور بودن روی گفت‌وگو جای مخصوص داشته باشد.',
+    creatorGuide: 'راهنماهای داخلی کار با قابلیت‌های فضای کار را بدون فرستادن درخواست به مدل باز کنید.',
+    creatorTargetManage: 'ابزارهای نصب‌شده و طرح‌های ذخیره‌شدهٔ فضای کار را مرور و مدیریت کنید. باز کردن این نما آن‌ها را تغییر نمی‌دهد.',
+    creatorTargetPanel: 'پنلی مثل ماشین‌حساب، یادداشت یا چک‌لیست بسازید و پیش از نصب پیش‌نمایش آن را بررسی کنید.',
+    creatorTargetWorkspace: 'کل فضای کار، از جمله چیدمان، ظاهر و بخش‌های نمایان را طراحی کنید. پیش از ذخیره پیش‌نمایش بگیرید.',
+    creatorModelSearch: 'مدل‌های در دسترس سازنده را با نام مدل یا ارائه‌دهنده فیلتر کنید. مدل گفت‌وگوی فعلی تغییر نمی‌کند.',
+    creatorModelSearchClear: 'جست‌وجوی مدل سازنده را پاک کنید تا مدل‌های متصل دوباره دیده شوند. مدل انتخابی حفظ می‌شود.',
+    creatorModel: 'مدلی مخصوص ساخت پیش‌نمایش‌های سازنده انتخاب کنید یا از همان مدل گفت‌وگو استفاده کنید. محدودیت و هزینهٔ معمول اعمال می‌شود.',
+    creatorNew: 'پیش‌نویس کنونی سازنده را پاک کنید تا ابزار یا طرح تازه‌ای بسازید. نسخه‌های نصب‌شده تغییر نمی‌کنند.',
+    creatorRequest: 'ابزار یا چیدمان دلخواهتان را توضیح دهید. هنگام تولید، توضیح و سند کنونی به مدل انتخابی فرستاده می‌شوند.',
+    creatorPlacement: 'محل نمایش ابزار پس از نصب را انتخاب کنید؛ مانند نوار کناری، صفحهٔ اصلی یا پیمایش فضای کار.',
+    creatorGenerate: 'از مدل انتخابی بخواهید پیش‌نمایش سازنده را بسازد. هنوز چیزی نصب نشده؛ هزینه و سهمیهٔ مدل ممکن است اعمال شود.',
+    creatorTemplate: 'الگوی آماده‌ای انتخاب کنید تا بدون درخواست به مدل پیش‌نمایش بگیرید و آن را سفارشی کنید.',
+    creatorSample: 'الگوی انتخابی را به‌عنوان پیش‌نویس بارگذاری و اعتبارسنجی کنید. تا آن را ذخیره نکنید چیزی نصب نمی‌شود.',
+    workspacePreset: 'چیدمان اولیهٔ کنترل‌های طراحی را انتخاب کنید. تا پیش‌نمایش یا ذخیره، فضای کار واقعی تغییر نمی‌کند.',
+    workspaceReview: 'طرح فعلی را اعتبارسنجی کنید و پیش از ثبت، پیش‌نمایش چیدمان را در فضای کار ببینید.',
+    workspaceUseDefault: 'کنترل‌های طراحی را با مقادیر استاندارد ظاهر و چیدمان پر کنید. پیش از ذخیره بررسی کنید.',
+    creatorSource: 'سند ساختاریافتهٔ سازنده را مستقیم ویرایش کنید. تغییرها را پیش از نصب اعتبارسنجی کنید و دادهٔ حساس وارد نکنید.',
+    creatorValidate: 'سند ابزار یا طرح را بررسی کنید تا نتیجهٔ نصب را ببینید. مدل دوباره فراخوانده نمی‌شود و طرح فعال نمی‌شود.',
+    creatorInstall: 'ابزار اعتبارسنجی‌شده را نصب یا به‌روزرسانی کنید یا طرح فضای کار را ذخیره کنید. ابتدا پیش‌نمایش را بررسی کنید.',
+    creatorRefresh: 'فهرست ابزارها و طرح‌های نصب‌شده را تازه کنید. آن‌ها دوباره تولید یا نصب نمی‌شوند.',
+    creatorFeatureSearch: 'ابزارها و طرح‌های نصب‌شده را بر اساس نام یا محل پیدا کنید. این فیلتر محتویات فهرست را تغییر نمی‌دهد.',
+    panelSizesOpen: 'عرض هر نوار کناری را روی این دستگاه تنظیم یا به اندازهٔ معمول برگردانید.',
+    panelSizesClose: 'کنترل‌های اندازهٔ پنل را ببندید و عرض‌های کنونی نوارهای کناری روی این دستگاه را حفظ کنید.',
+    leftPanelWidth: 'عرض نوار کناری پروژه‌ها را روی این دستگاه تنظیم کنید. چیدمان همچنان با صفحهٔ کوچک سازگار می‌شود.',
+    rightPanelWidth: 'عرض نوار کناری زمینهٔ عامل را روی این دستگاه تنظیم کنید. چیدمان همچنان با صفحهٔ کوچک سازگار می‌شود.',
+    panelSizesReset: 'عرض هر دو نوار کناری را روی این دستگاه به پیش‌فرض برگردانید. ابزارها و گفت‌وگوها حفظ می‌شوند.',
+    guideSearch: 'موضوع‌های راهنمای داخلی را با نام یا واژهٔ کلیدی جست‌وجو کنید. جست‌وجو محلی است و درخواستی به هوش مصنوعی نمی‌فرستد.'
   };
   for (const [id, copy] of Object.entries(helpFa)) {
     const english = root.SeneschalFeatureHelp?.catalog[id];
     if (english) { translations[english] = copy; folded[english.toLowerCase()] = copy; }
+  }
+  const workspaceFieldFa = {
+    leftWidth: 'عرض نوار پروژه‌ها را در این طرح فضای کار تنظیم کنید. پیش از ذخیره نتیجه را ببینید.',
+    rightWidth: 'عرض نوار زمینهٔ عامل را در این طرح فضای کار تنظیم کنید. پیش از ذخیره نتیجه را ببینید.',
+    contentWidth: 'حداکثر عرض گفت‌وگو و محتوای اصلی صفحهٔ خانه را در این طرح تنظیم کنید.',
+    density: 'فاصلهٔ جمع‌وجور، معمولی یا باز را برای طرح فضای کار انتخاب کنید.',
+    font: 'قلم عنوان‌ها و سبک کلی متن را در این طرح فضای کار انتخاب کنید.',
+    radius: 'میزان گردی گوشه‌های کارت‌ها، دکمه‌ها و پنل‌ها را در این طرح انتخاب کنید.',
+    accent: 'رنگ شاخص رابط را برای این طرح انتخاب کنید. در هر دو حالت روز و شب خوانایی‌اش را بررسی کنید.',
+    nightBase: 'رنگ پایهٔ حالت شب را در این طرح فضای کار انتخاب کنید.',
+    dayBase: 'رنگ پایهٔ حالت روز را در این طرح فضای کار انتخاب کنید.',
+    homeTitle: 'عنوان صفحهٔ اصلی فضای کار را سفارشی کنید. برای پیروی از حالت روز و شب، آن را خالی بگذارید.',
+    homeTagline: 'متن خوشامد شخصی صفحهٔ اصلی را بنویسید. به‌عنوان دستور گفت‌وگو فرستاده نمی‌شود.',
+    homeDescription: 'متن معرفی نمایش‌داده‌شده در صفحهٔ اصلی فضای کار را ویرایش کنید.',
+    showSearch: 'جست‌وجوی سربرگ را در این طرح نشان دهید یا پنهان کنید. میان‌بر Ctrl K همچنان در دسترس است.',
+    showQuickCards: 'تعیین کنید میان‌برهای صفحهٔ اصلی نشان داده شوند یا نه. ابزارهای نصب‌شده حذف نمی‌شوند.',
+    showProjects: 'تعیین کنید فهرست پروژه‌ها در این طرح نمایان باشد یا نه. پروژه‌ها و پوشه‌ها حفظ می‌شوند.',
+    showPinned: 'تعیین کنید گفت‌وگوهای سنجاق‌شده در این طرح دیده شوند یا نه. سنجاق‌ها و گفت‌وگوها باقی می‌مانند.',
+    showSessions: 'تعیین کنید فهرست گفت‌وگوهای ذخیره‌شده در این طرح دیده شود یا نه. تاریخچه حفظ می‌شود.',
+    showPulse: 'تعیین کنید نبض فضای کار نمایان باشد یا نه. پنهان کردن آن کار موتور یا وظیفه را متوقف نمی‌کند.',
+    companionOrder: 'انتخاب کنید ابتدا شخصیت در نوار کناری نمایش داده شود یا نبض فضای کار.'
+  };
+  const workspaceSectionFa = {
+    tools: 'بخش ابزارهای فعال را نشان دهید یا پنهان کنید. اجازهٔ ابزارها تغییر نمی‌کند.',
+    browser: 'بخش مرورگر عامل را نشان دهید یا پنهان کنید. کارهای مرورگر شروع یا متوقف نمی‌شوند.',
+    creative: 'بخش خلاقیت را نشان دهید یا پنهان کنید. اتصال Blender و کارها تغییر نمی‌کنند.',
+    code: 'بخش فضای کار کد را نشان دهید یا پنهان کنید. فایل‌های پروژه و ویرایشگر تغییر نمی‌کنند.',
+    paid: 'خلاصهٔ هدف هزینهٔ API را نشان دهید یا پنهان کنید. محدودیت و صورتحساب ارائه‌دهنده تغییر نمی‌کند.',
+    providers: 'بخش ارائه‌دهندگان را نشان دهید یا پنهان کنید. حساب‌ها و مدل‌های در دسترس تغییر نمی‌کنند.',
+    log: 'بخش گزارش رویدادها را نشان دهید یا پنهان کنید، بدون پاک کردن رویدادهای ثبت‌شده.'
+  };
+  for (const [source, localized] of [[root.SeneschalFeatureHelp?.workspaceFields, workspaceFieldFa], [root.SeneschalFeatureHelp?.workspaceSections, workspaceSectionFa]]) {
+    for (const [key, copy] of Object.entries(localized)) {
+      const english = source?.[key]; if (english) { translations[english] = copy; folded[english.toLowerCase()] = copy; }
+    }
   }
   const ruleFa = [
     null, null,
@@ -7112,8 +7330,11 @@ Workspace menu|منوی فضای کار
 Open Workspace menu|باز کردن منوی فضای کار
 Close Workspace menu|بستن منوی فضای کار
 Workspace: add features, manage features, or review access levels|فضای کار: ابزارها را اضافه یا مدیریت کنید و سطح دسترسی را بررسی کنید
+Workspace: Creator, Personal Memory, access levels and guides|فضای کار: سازنده، حافظهٔ شخصی، سطح دسترسی و راهنماها
 Available here while you work. Your chat stays open.|این گزینه‌ها حین کار در دسترس‌اند و گفت‌وگویتان باز می‌ماند.
 Customize and control your workspace|شخصی‌سازی و مدیریت فضای کار
+Create and manage your own features|ابزارهای دلخواه خودتان را بسازید و مدیریت کنید
+Create, organize and manage your features and workspace designs.|ابزارها و طرح‌های فضای کارتان را بسازید، سازمان‌دهی و مدیریت کنید.
 Add a feature|افزودن ابزار
 Describe it or try a template|ابزار دلخواهتان را شرح دهید یا یک الگو را امتحان کنید
 Manage features|مدیریت ابزارها
@@ -7153,6 +7374,7 @@ Creator|سازنده
 Features & layout|ابزارها و چیدمان
 Add a feature or customize your workspace layout.|ابزار تازه بسازید یا چیدمان فضای کارتان را تنظیم کنید.
 Add a feature or design your workspace. Preview changes, then save the version you want.|ابزار تازه بسازید یا فضای کارتان را طراحی کنید. پیش‌نمایش را ببینید و نسخهٔ دلخواهتان را ذخیره کنید.
+Create and manage your features and workspace designs. Preview changes before saving.|ابزارها و طرح‌های فضای کارتان را بسازید و مدیریت کنید. پیش از ذخیره، تغییرات را بررسی کنید.
 How it works|روش کار
 Changes here apply to this workspace and your paired devices. Preview first, then install the version you want.|تغییرات در این فضای کار و دستگاه‌های جفت‌شده اعمال می‌شوند. ابتدا پیش‌نمایش را ببینید، سپس نسخهٔ دلخواهتان را نصب کنید.
 Creator workflow|مراحل ساخت ابزار
@@ -7160,6 +7382,7 @@ Describe or choose a template|توضیح دهید یا الگویی انتخاب
 Try the actual preview|پیش‌نمایش را امتحان کنید
 Install when it feels right|اگر نتیجه را پسندیدید، نصب کنید
 What to customize|بخش موردنظر برای شخصی‌سازی
+Creator actions|کارهای سازنده
 Design workspace|طراحی فضای کار
 Find a model|جست‌وجوی مدل
 Search model or provider…|جست‌وجوی نام مدل یا ارائه‌دهنده…

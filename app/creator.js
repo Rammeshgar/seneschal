@@ -2,7 +2,7 @@
 (function (root) {
   'use strict';
   const doc = root.document, schema = root.SeneschalExtensionSchema;
-  let editingId = '',targetMode='panel',activePage='';
+  let editingId = '',targetMode='panel',activePage='',managing=false;
   let modelPreference = ''; try { modelPreference = localStorage.getItem('seneschal-creator-model') || ''; } catch {}
   let host = {}, registry = { revision: 0, extensions: [] }, checked = null, busy = false, controller = null, timer = 0, returnFocus;
   let syncTimer=0,syncDelay=15000,authorDirty=false,removingID='',deleteReturnFocus;
@@ -33,7 +33,7 @@
   function version(record) { return record.versions.find(item => item.hash === record.activeHash); }
   function setBusy(value) {
     busy = value; $('creatorDialog').setAttribute('aria-busy', String(value));
-    for (const id of ['creatorGenerate', 'creatorSample', 'creatorValidate', 'creatorInstall', 'creatorRefresh', 'creatorRequest', 'creatorSource', 'creatorModel', 'creatorPlacement', 'creatorTemplate', 'creatorNew','creatorTargetPanel','creatorTargetWorkspace','workspaceReview','workspacePreset','workspaceUseDefault','creatorModelSearch','creatorModelSearchClear','creatorDeleteConfirm','creatorDeleteCancel']) $(id).disabled = value;
+    for (const id of ['creatorGenerate', 'creatorSample', 'creatorValidate', 'creatorInstall', 'creatorRefresh', 'creatorRequest', 'creatorSource', 'creatorModel', 'creatorPlacement', 'creatorTemplate', 'creatorNew','creatorTargetManage','creatorTargetPanel','creatorTargetWorkspace','workspaceReview','workspacePreset','workspaceUseDefault','creatorModelSearch','creatorModelSearchClear','creatorDeleteConfirm','creatorDeleteCancel']) $(id).disabled = value;
     for(const control of doc.querySelectorAll('#workspaceDesignFields input,#workspaceDesignFields select,#workspaceDesignFields textarea,.workspace-order-row button')){if(value){control.dataset.wasDisabled=String(control.disabled);control.disabled=true;}else if(control.dataset.wasDisabled!==undefined){control.disabled=control.dataset.wasDisabled==='true';delete control.dataset.wasDisabled;}}
     for(const control of doc.querySelectorAll('[data-feature-action]'))control.disabled=value;
     $('creatorInstall').disabled = value || !checked; $('creatorCancel').hidden = !controller;
@@ -223,8 +223,17 @@
     }
     if (running && !doc.hidden) timer = root.setTimeout(updateTimers, 1000);
   }
+  function syncTargetButtons(){
+    $('creatorTargetManage').setAttribute('aria-pressed',String(managing));
+    $('creatorTargetPanel').setAttribute('aria-pressed',String(!managing&&targetMode==='panel'));
+    $('creatorTargetWorkspace').setAttribute('aria-pressed',String(!managing&&targetMode==='workspace'));
+  }
+  function setView(management){
+    managing=management;$('creatorAuthor').hidden=managing;$('creatorSteps').hidden=managing;syncTargetButtons();
+    $('creatorDialog').classList.toggle('creator-managing',managing);
+  }
   function setTarget(mode,fill=true) {
-    targetMode=mode;$('creatorNew').textContent=mode==='workspace'?'New design':'New feature';$('creatorTargetPanel').setAttribute('aria-pressed',String(mode==='panel'));$('creatorTargetWorkspace').setAttribute('aria-pressed',String(mode==='workspace'));
+    targetMode=mode;$('creatorNew').textContent=mode==='workspace'?'New design':'New feature';syncTargetButtons();
     $('workspaceDesignFields').hidden=mode!=='workspace';$('creatorPlacement').closest('label').hidden=mode==='workspace';$('creatorSample').closest('.creator-template-row').hidden=mode==='workspace';
     $('creatorRequestLabel').textContent=mode==='workspace'?'Describe your whole workspace':'Describe your feature';
     $('creatorCapabilities').textContent=mode==='workspace'?'Design the home screen, navigation order, sidebar sizes, content width, colors, typography and section visibility. Use the controls below or ask your selected model.':'Build calculators, converters, notes, checklists, timers, counters, forms and tables. Place them on the home screen, above chat or input, in either sidebar, or as full workspace pages.';
@@ -292,6 +301,11 @@
     if(saved){editingId=saved.editingId;$('creatorSource').value=saved.source;$('creatorRequest').value=saved.request;$('creatorPlacement').value=saved.placement;if(saved.workspace)root.SeneschalWorkspace?.fill(saved.workspace);for(const field of saved.fields||[]){const input=doc.querySelector(`[data-workspace-${field.section?'section':'field'}="${field.key}"]`);if(input){input.value=field.value;input.checked=field.checked;}}authorDirty=saved.dirty;status('Your draft is kept. Preview it before installing.');}
     else{const design=mode==='workspace'&&registry.extensions.find(item=>item.enabled&&version(item).manifest.workspace);editingId=design?.id||'';$('creatorSource').value='';$('creatorRequest').value='';if(design)setDocument(version(design).manifest);authorDirty=false;status('');}draftMode();
   }
+  function prepareFeature(){
+    changeTarget('panel');
+    if(editingId&&!authorDirty){editingId='';$('creatorSource').value='';$('creatorRequest').value='';invalidate();draftMode();}
+    else if(authorDirty)status('Your draft is kept. Continue it, or choose New feature to start again.');
+  }
   function openPanel(id) {
     const record = registry.extensions.find(item => item.id === id); if (!record) return;
     const manifest=version(record).manifest;if(manifest.workspace){editingId=record.id;setDocument(manifest);void open();return;}
@@ -313,18 +327,22 @@
     finally { controller = null; setBusy(false); }
     if (created && $('creatorDialog').open) await validate();
   }
-  async function open(trigger, description) {
-    returnFocus = trigger || doc.activeElement;
-    const menu = $('workspaceToolsPanel'); if (menu?.matches(':popover-open')) menu.hidePopover();
-    $('creatorAuthor').hidden = false; $('creatorRemoteHint').hidden = !remote();
+  async function open(trigger, description, management=false) {
+    const dialog=$('creatorDialog'),menu=$('workspaceToolsPanel'),menuOpen=menu?.matches(':popover-open');
+    if(!dialog.open)returnFocus=menuOpen&&menu.contains(trigger||doc.activeElement)?$('workspaceToolsButton'):trigger||doc.activeElement;
+    if(menuOpen)menu.hidePopover();
+    setView(management);$('creatorRemoteHint').hidden = !remote();
     if (typeof description === 'string') $('creatorRequest').value = description;
-    if (!$('creatorDialog').open) $('creatorDialog').showModal();
-    draftMode(); modelsChanged(); await refresh(); $('creatorRequest').focus({ preventScroll: true });
+    if (!dialog.open) dialog.showModal();
+    dialog.querySelector('.creator-body').scrollTop=0;
+    (management?$('creatorFeatureSearch'):$('creatorRequest')).focus({preventScroll:true});
+    draftMode(); modelsChanged(); await refresh();
   }
+  async function manage(trigger){await open(trigger,undefined,true);}
   function close() { controller?.abort(); $('creatorDialog').close(); returnFocus?.focus?.({ preventScroll: true }); }
   function init() {
     if (!$('creatorDialog') || !schema) return;
-    $('creatorOpen').addEventListener('click', event => open(event.currentTarget)); $('creatorManage').addEventListener('click', event => open(event.currentTarget));
+    $('creatorOpen').addEventListener('click', event => manage(event.currentTarget)); $('creatorManage').addEventListener('click', event => manage(event.currentTarget));
     $('creatorClose').addEventListener('click', close); $('creatorDialog').addEventListener('cancel', event => { event.preventDefault(); close(); });
     $('creatorGenerate').addEventListener('click', generate); $('creatorCancel').addEventListener('click', () => controller?.abort());
     $('creatorSample').addEventListener('click', async () => { editingId='';draftMode();setDocument(schema.templates[$('creatorTemplate').value] || schema.sample); await validate(); });
@@ -333,8 +351,9 @@
     $('creatorModel').addEventListener('change',()=>{modelPreference=$('creatorModel').value;try{localStorage.setItem('seneschal-creator-model',modelPreference);}catch{}modelsChanged();});
     $('creatorPlacement').addEventListener('change',invalidate);
     $('creatorRequest').addEventListener('input',()=>{authorDirty=true;if(checked){invalidate();status('Your request changed. Create a fresh preview before installing.');}});
-    $('creatorTargetPanel').addEventListener('click',()=>changeTarget('panel'));
-    $('creatorTargetWorkspace').addEventListener('click',()=>changeTarget('workspace'));
+    $('creatorTargetManage').addEventListener('click',()=>{setView(true);$('creatorDialog').querySelector('.creator-body').scrollTop=0;});
+    $('creatorTargetPanel').addEventListener('click',()=>{if(managing)prepareFeature();else changeTarget('panel');setView(false);});
+    $('creatorTargetWorkspace').addEventListener('click',()=>{changeTarget('workspace');setView(false);});
     $('workspaceReview').addEventListener('click',async()=>{if(busy)return;try{let previous;try{previous=readDocument();}catch{}const config=root.SeneschalWorkspace.read();setDocument({schemaVersion:1,id:editingId||'my-workspace',name:editingId&&previous?.workspace?previous.name:'My workspace',description:'A personal design for the whole Seneschal workspace.',blocks:[],workspace:config});await validate();}catch(error){status(error.message,true);}});
     for(const type of ['input','change'])$('workspaceDesignFields').addEventListener(type,()=>{authorDirty=true;if(checked)invalidate();});
     root.addEventListener('seneschal:workspace-edit',()=>{authorDirty=true;if(checked)invalidate();});
@@ -342,7 +361,7 @@
     $('creatorWorkspaceEdit').addEventListener('click',event=>editFeature(activePage,event.currentTarget));$('creatorWorkspaceDelete').addEventListener('click',event=>askDelete(activePage,event.currentTarget));
     $('creatorViewerEdit').addEventListener('click',event=>editFeature($('creatorViewer').dataset.extension,event.currentTarget));$('creatorViewerDelete').addEventListener('click',event=>askDelete($('creatorViewer').dataset.extension,event.currentTarget));
     $('creatorDeleteCancel').addEventListener('click',()=>$('creatorDeleteDialog').close());$('creatorDeleteDialog').addEventListener('cancel',event=>{if(busy)event.preventDefault();});
-    $('creatorDeleteDialog').addEventListener('close',()=>{const fallback=$('creatorDialog').open?$('creatorFeatureSearch'):$('creatorWorkspacePage').hidden?$('homeManageFeatures'):$('creatorWorkspaceBack');(deleteReturnFocus?.isConnected&&deleteReturnFocus.getClientRects().length?deleteReturnFocus:fallback)?.focus({preventScroll:true});removingID='';});
+    $('creatorDeleteDialog').addEventListener('close',()=>{const fallback=$('creatorDialog').open?$('creatorFeatureSearch'):$('creatorWorkspacePage').hidden?$('homeCreator'):$('creatorWorkspaceBack');(deleteReturnFocus?.isConnected&&deleteReturnFocus.getClientRects().length?deleteReturnFocus:fallback)?.focus({preventScroll:true});removingID='';});
     $('creatorDeleteConfirm').addEventListener('click',async()=>{if(!removingID||busy)return;const id=removingID,isDesign=Boolean(registry.extensions.find(item=>item.id===id)?.versions.some(item=>item.manifest.workspace));if(await mutate({action:'remove',id})){for(const key of drafts.keys())if(key.startsWith(id+':'))drafts.delete(key);if(isDesign)root.SeneschalWorkspace?.undo();if(editingId===id){editingId='';authorDirty=false;$('creatorSource').value='';$('creatorRequest').value='';invalidate();draftMode();}for(const [mode,draft]of authorDrafts)if(draft.editingId===id)authorDrafts.delete(mode);$('creatorDeleteDialog').close();status('Deleted. Your other features and chats are unchanged.');}else{$('creatorDeleteError').textContent=$('creatorStatus').textContent||'Could not delete. Refresh the list and try again.';$('creatorDeleteError').hidden=false;}});
     root.SeneschalWorkspace?.configure({save:()=>{$('creatorInstall').click();},reset:async()=>{if(controller)controller.abort();const expires=Date.now()+5000;while(busy&&Date.now()<expires)await new Promise(r=>setTimeout(r,50));const active=registry.extensions.find(item=>item.enabled&&version(item).manifest.workspace);if(active)await mutate({action:'enabled',id:active.id,enabled:false});}});
     $('creatorGuide').addEventListener('click' ,()=>root.SeneschalGuide?.open('creator'));
@@ -361,6 +380,6 @@
     root.addEventListener('seneschal:languagechange', renderInstalled);
     void refresh();scheduleSync();
   }
-  root.SeneschalCreator = { configure(options) { host = options; modelsChanged(); }, open, async create(trigger){await open(trigger);changeTarget('panel');if(editingId&&!authorDirty){editingId='';$('creatorSource').value='';$('creatorRequest').value='';invalidate();draftMode();}else if(authorDirty)status('Your draft is kept. Continue it, or choose New feature to start again.');$('creatorRequest').focus({preventScroll:true});},async manage(trigger){await open(trigger);$('creatorManagement').scrollIntoView({block:'start'});$('creatorFeatureSearch').focus({preventScroll:true});}, refresh, openPanel, closeForPreview(){ $('creatorDialog').close(); } };
+  root.SeneschalCreator = { configure(options) { host = options; modelsChanged(); }, open, async create(trigger){await open(trigger);if(!$('creatorDialog').open)return;prepareFeature();$('creatorRequest').focus({preventScroll:true});},manage, refresh, openPanel, closeForPreview(){ $('creatorDialog').close(); } };
   if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', init, { once: true }); else init();
 })(window);

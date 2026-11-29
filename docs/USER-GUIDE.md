@@ -28,7 +28,7 @@ Questions are separate again: an agent can pause to ask for information without 
 
 ### Personalization & Memory
 
-Open **Memory** beside the input, through Workspace, or Settings. It is off until you choose otherwise. **Manual** saves only explicit entries; **Assisted** offers local suggestions for review after completed messages; **Automatic** additionally saves only narrowly recognized low-risk preferences. Use and learn are independent. Select provider sharing, project scope, and No memory for a conversation. Review exactly which memories were added to the last managed prompt. See [memory and approvals](MEMORY-AND-APPROVALS.md) for privacy, compatibility, and recovery details.
+Open **Personal Memory** on Home, **Memory** beside the input, through Workspace, or Settings. It is off until you choose otherwise. From the Overview, change the memory mode at any time. **Manual** saves only explicit entries; **Assisted** offers local suggestions for review after completed messages; **Automatic** additionally saves only narrowly recognized low-risk preferences. Use and learn are independent. Select provider sharing, project scope, and No memory for a conversation. Review exactly which memories were added to the last managed prompt. See [memory and approvals](MEMORY-AND-APPROVALS.md) for privacy, compatibility, and recovery details.
 
 ## Keep the conversation comfortable
 
@@ -36,7 +36,7 @@ Upload is next to the prompt. Open **Options** for Skills, Thinking and Agent se
 
 Completed Bash and other tool results start compact. Expand the result when you need its details; running tools and errors remain visible. The message Actions menu contains message controls such as copy, pin, edit and retry.
 
-Collapse a sidebar to keep its shortcut icons without losing the main conversation. The collapse controls stay at their established edges. Hover a control for a short explanation; on touch screens, hold it to read the explanation without activating it. Choose English or فارسی in Settings. Persian mode changes interface copy and reading direction while preserving chat content, file paths and drafts.
+Collapse a sidebar to keep its shortcut icons without losing the main conversation. The collapse controls stay at their established edges. Hover over a control or focus it with the keyboard for a short explanation; on touch screens, hold it to read the explanation without activating it. Press Escape to dismiss help. Choose English or فارسی in Settings. Persian mode changes interface copy and reading direction while preserving chat content, file paths and drafts.
 
 ## Voice and the mascot
 

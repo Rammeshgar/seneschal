@@ -57,11 +57,11 @@ Use **Help & guides** or Creator’s **How it works** for the searchable local f
 
 ## Daily shortcuts and feature management
 
-Home has **Add a feature**, **Manage features**, and **Manage access**. Manage access opens approvals and access levels; it does not approve a waiting action. Phones review the saved global level and answer individual approvals; changes to the global policy are made on the PC. A failed policy read shows an error and Retry instead of offering to save an unconfirmed default.
+Home has **Creator**, **Personal Memory**, and **Manage access**. Creator opens your saved features and designs; select Add a feature or Design workspace to begin something new, or Your features & designs to return to the list. Personal Memory displays the current memory status and opens its overview. Manage access opens approvals and access levels; it does not approve a waiting action. Phones review the saved global level and answer individual approvals; changes to the global policy are made on the PC. A failed policy read shows an error and Retry instead of offering to save an unconfirmed default.
 
 Inside Creator, search models by model name or provider. Search results do not change your selected model. Feature and workspace drafts stay separate when switching modes. Normal provider limits apply to generation; templates and guides make no model calls.
 
-Use **Edit**, **Hide**, or **Delete** beside a feature, from its full page, or in Manage features. Hide keeps saved inputs. Delete identifies the feature and asks for confirmation; cancel removes nothing. Version history remains available in management until deletion. Search installed features by name or location. Expanding or collapsing a feature is preserved during data saves.
+Use **Edit**, **Hide**, or **Delete** beside a feature, from its full page, or in Creator’s **Your features & designs**. Hide keeps saved inputs. Delete identifies the feature and asks for confirmation; cancel removes nothing. Version history remains available in management until deletion. Search installed features by name or location. Expanding or collapsing a feature is preserved during data saves.
 
 ## Resizing sidebars
 
@@ -74,7 +74,7 @@ Dialogs, menus, guide topics, feature pages and expandable sections use short, i
 
 ## Home and session navigation
 
-Home focuses on Add a feature, Manage features and Manage access; the three generic starter-prompt cards have been removed. The **Workspace** menu beside the input offers these same actions and Help & guides during a chat, on Home and on full feature pages. Opening it keeps the selected chat and unsent draft intact. It also remains available when the input is minimized.
+Home focuses on Creator, Personal Memory and Manage access; the three generic starter-prompt cards have been removed. The **Workspace** menu beside the input offers these same actions and Help & guides during a chat, on Home and on full feature pages. Opening it keeps the selected chat and unsent draft intact. It also remains available when the input is minimized.
 
 ## Returning from the phone Back button
 

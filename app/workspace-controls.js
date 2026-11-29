@@ -77,20 +77,64 @@
   }
   function action(kind,trigger){
     const panel=$('workspaceQuickPanel'),fromMenu=panel?.matches(':popover-open');if(fromMenu){panel.hidePopover();trigger=$('workspaceQuickButton');}trigger?.focus({preventScroll:true});
-    if(kind==='create')void root.SeneschalCreator?.create(trigger);
-    else if(kind==='manage')void root.SeneschalCreator?.manage(trigger);
+    if(kind==='creator')void root.SeneschalCreator?.manage(trigger);
     else if(kind==='access')$('openApprovalButton').click();
     else if(kind==='guide')root.SeneschalGuide?.open();
   }
   function initQuickMenu(){
     const trigger=$('workspaceQuickButton'),panel=$('workspaceQuickPanel');if(!trigger||!panel)return;
-    trigger.setAttribute('aria-label','Workspace menu');panel.addEventListener('toggle',event=>{const open=event.newState==='open';trigger.setAttribute('aria-expanded',String(open));if(open){root.SeneschalFeatureHelp?.hide?.();positionQuickMenu();$('workspaceCreateFeature').focus({preventScroll:true});}});
+    trigger.setAttribute('aria-label','Workspace menu');panel.addEventListener('toggle',event=>{const open=event.newState==='open';trigger.setAttribute('aria-expanded',String(open));if(open){root.SeneschalFeatureHelp?.hide?.();positionQuickMenu();$('workspaceCreator').focus({preventScroll:true});}});
     $('workspaceQuickClose').addEventListener('click',()=>{panel.hidePopover();trigger.focus({preventScroll:true});});
-    for(const [id,kind]of [['workspaceCreateFeature','create'],['workspaceManageFeatures','manage'],['workspaceManageAccess','access'],['workspaceQuickGuide','guide'],['homeCreateFeature','create'],['homeManageFeatures','manage'],['homeManageAccess','access']])$(id)?.addEventListener('click',event=>action(kind,event.currentTarget));
+    for(const [id,kind]of [['workspaceCreator','creator'],['workspaceManageAccess','access'],['workspaceQuickGuide','guide'],['homeCreator','creator'],['homeManageAccess','access']])$(id)?.addEventListener('click',event=>action(kind,event.currentTarget));
     root.addEventListener('resize',()=>{if(panel.matches(':popover-open'))panel.hidePopover();});
   }
+  // Only ordinary panels opt in to backdrop dismissal. Critical decisions
+  // never use this path, and normal panels use their existing Close/Cancel
+  // action so dirty-state checks, return navigation and focus are preserved.
+  const dismissibleDialogs=[
+    ['#settingsDialog','button[value="cancel"]'],['#archivedSessionsDialog','button[value="cancel"]'],
+    ['#chatGPTDialog','button[value="cancel"]'],['#providerDialog','#providerCancelButton','#providerConnectButton:disabled'],
+    ['#instructionDialog','#closeInstructionsButton'],['#seneschalMemoryDialog','#memoryClose'],
+    ['#creatorDialog','#creatorClose'],['#creatorViewer','#creatorViewerClose'],
+    ['#guideDialog','#guideClose'],['#panelSizesDialog','#panelSizesClose'],
+    ['#atmosphereDialog','#atmosphereClose'],['#atmospherePreview','#atmospherePreviewClose'],
+    ['.maintenance-modal','#maintenanceClose','#checkAppUpdate:disabled,#checkEngineUpdate:disabled'],
+    ['.phone-access-modal','#phoneAccessClose'],['.activity-workspace','[data-action="close"]'],
+    ['#projectDialog',null],['#renameSessionDialog','#cancelSessionRename','#saveSessionTitleButton:disabled'],
+    ['#renameProjectDialog','#cancelProjectRename'],['#moveSessionDialog','#cancelSessionMove','#confirmMoveSessionButton:disabled'],
+    ['#messageEditDialog','#cancelMessageEditButton'],['#browserDialog',null],
+    ['#vscodeDialog','#cancelVsCodeButton'],['#agentEditorDialog','#cancelAgentEditorButton'],
+    ['#agentBoardDialog','#closeAgentBoardButton','#agentBoardState.running,#agentBoardState.paused'],
+    ['#agentBoardHistoryDialog','#closeAgentBoardHistoryButton'],['#commandDialog',null],['#protocolDialog','#closeProtocolButton']
+  ];
+  function bindDialogDismissal(){
+    let start=null, tap=null;
+    const outside=(event,dialog)=>{const rect=dialog.getBoundingClientRect();return event.clientX<rect.left||event.clientX>=rect.right||event.clientY<rect.top||event.clientY>=rect.bottom;};
+    const policy=dialog=>dialog?.matches?.('dialog:modal')?dismissibleDialogs.find(rule=>dialog.matches(rule[0])):null;
+    const available=(dialog,rule)=>Boolean(rule&&!dialog.matches('[aria-busy="true"]')&&!dialog.querySelector('[aria-busy="true"]')&&(!rule[2]||!dialog.querySelector(rule[2]))&&!(dialog.id==='creatorViewer'&&$('creatorDialog')?.matches('[aria-busy="true"]')));
+    const near=(event,point)=>Math.hypot(event.clientX-point.x,event.clientY-point.y)<=10;
+    doc.addEventListener('pointerdown',event=>{
+      start=tap=null;const dialog=event.target,rule=policy(dialog);
+      if(event.isPrimary&&event.button===0&&available(dialog,rule)&&outside(event,dialog))start={dialog,rule,pointer:event.pointerId,x:event.clientX,y:event.clientY};
+    },true);
+    doc.addEventListener('pointermove',event=>{if(start?.pointer===event.pointerId&&!near(event,start))start=null;},true);
+    doc.addEventListener('pointercancel',()=>{start=tap=null;},true);
+    doc.addEventListener('pointerup',event=>{
+      tap=null;if(start?.pointer===event.pointerId&&event.target===start.dialog&&near(event,start)&&outside(event,start.dialog))tap=start;start=null;
+    },true);
+    doc.addEventListener('click',event=>{
+      const candidate=tap;tap=null;
+      if(!candidate||event.target!==candidate.dialog||event.button!==0||!near(event,candidate)||!outside(event,candidate.dialog))return;
+      const {dialog,rule}=candidate;if(policy(dialog)!==rule||!available(dialog,rule))return;
+      const close=rule[1]&&dialog.querySelector(rule[1]);if(rule[1]&&(!close||close.disabled||close.hidden))return;
+      event.preventDefault();event.stopPropagation();
+      if(close)close.click();
+      else if(typeof dialog.requestClose==='function')dialog.requestClose('cancel');
+      else if(dialog.dispatchEvent(new Event('cancel',{cancelable:true})))dialog.close('cancel');
+    },true);
+  }
   function init(){
-    if(!$('panelSizesDialog'))return;initSizing();initMotion();initQuickMenu();
+    if(!$('panelSizesDialog'))return;initSizing();initMotion();initQuickMenu();bindDialogDismissal();
   }
   root.SeneschalWorkspaceControls={reveal,resetSizes:()=>reset(),sizes:()=>({left:value('left'),right:value('right')})};
   if(doc.readyState==='loading')doc.addEventListener('DOMContentLoaded',init,{once:true});else init();

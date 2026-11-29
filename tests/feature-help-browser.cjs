@@ -31,17 +31,51 @@ const out = path.join(root, '.test-temp/feature-help'); fs.mkdirSync(out, { recu
       await page.addScriptTag({ content: testedCode });
       const audit = await page.evaluate(() => {
         const controls = [...document.querySelectorAll('button,summary,input:not([type="hidden"]):not([type="file"]),select,textarea')];
-        const rows = controls.map(e => ({ name: e.id || e.textContent.trim().slice(0, 40), copy: SeneschalFeatureHelp.describe(e) }));
+        const rows = controls.map(e => ({ name: e.id || `${e.tagName.toLowerCase()}[${[...e.attributes].filter(a=>a.name.startsWith('data-')||['name','type'].includes(a.name)).map(a=>a.name+'='+a.value).join(' ')}] ${e.textContent.trim().slice(0,40)}`, copy: SeneschalFeatureHelp.describe(e) }));
         return { total: rows.length, missing: rows.filter(e => !e.copy), generic: rows.filter(e => /^(Use this action in|Change this field)/.test(e.copy)) };
       });
       assert.deepEqual(audit.missing, [], `${name}: every static control has help`);
       assert.deepEqual(audit.generic, [], `${name}: static controls have specific rather than generic help`);
       const visibleHelp = async () => {
-        try { await page.waitForFunction(() => { const e = document.querySelector('#seneschalFeatureHelp'); return e && !e.hidden && getComputedStyle(e).visibility === 'visible'; }); }
+        try { await page.waitForFunction(() => { const e = document.querySelector('#seneschalFeatureHelp'); return e && !e.hidden && getComputedStyle(e).visibility === 'visible' && Number(getComputedStyle(e).opacity) > .98; }); }
         catch (error) { console.error(name + ' help state: ' + JSON.stringify(await page.evaluate(() => ({ active: document.activeElement?.id, tooltip: document.querySelector('#seneschalFeatureHelp')?.outerHTML, voiceOpen: document.querySelector('#voiceOptionsPanel').matches(':popover-open'), reasons: window.__helpReasons })))); throw error; }
       };
       const hiddenHelp = () => page.waitForFunction(() => !document.querySelector('#seneschalFeatureHelp') || document.querySelector('#seneschalFeatureHelp').hidden);
       const fits = async () => { const b = await page.locator('#seneschalFeatureHelp').boundingBox(); assert.ok(b && b.x >= 0 && b.y >= 0 && b.x + b.width <= width + 1 && b.y + b.height <= height + 1, `${name}: help fits viewport ${JSON.stringify(b)}`); };
+      if (name === 'desktop' || name === 'reduced') {
+        const bubble = page.locator('#seneschalFeatureHelp');
+        const transitioning = () => page.waitForFunction(() => { const e=document.querySelector('#seneschalFeatureHelp'); const opacity=e?Number(getComputedStyle(e).opacity):0; return e?.matches(':popover-open')&&!e.hidden&&getComputedStyle(e).visibility==='visible'&&opacity>.03&&opacity<.96; });
+        const describes = async id => (await page.locator('#'+id).getAttribute('aria-describedby')||'').split(/\s+/).includes('seneschalFeatureHelp');
+        await page.locator('#sendButton').hover();
+        if (!reduced) await transitioning(); // Noticeable interpolation, not a single-frame jump.
+        await visibleHelp(); await fits(); assert.equal(await describes('sendButton'),true);
+        if (reduced) assert.ok((await bubble.evaluate(n=>getComputedStyle(n).transitionDuration)).split(',').every(v=>parseFloat(v)===0),'reduced motion disables interpolated tooltip transitions');
+        await page.mouse.move(0,0);
+        if (!reduced) {
+          await transitioning(); // Remains in its native top layer while fading away.
+          assert.equal(await bubble.evaluate(n=>getComputedStyle(n).pointerEvents),'none','a fading-out tooltip does not obstruct the next control');
+          assert.equal(await describes('sendButton'),false,'closing help releases its accessible description immediately');
+        }
+        await hiddenHelp(); assert.equal(await bubble.evaluate(n=>n.matches(':popover-open')),false); assert.equal(await describes('sendButton'),false);
+
+        // Hover-to-focus during an exit must supersede the previous close timer and ARIA link.
+        await page.locator('#sendButton').hover(); await visibleHelp(); await page.mouse.move(0,0);
+        if (!reduced) await transitioning();
+        await page.locator('#promptInput').focus(); await visibleHelp();
+        await page.waitForFunction(()=>document.querySelector('#seneschalFeatureHelp').textContent.includes('Typing alone'));
+        await page.waitForTimeout(240); await visibleHelp();
+        assert.equal(await describes('sendButton'),false); assert.equal(await describes('promptInput'),true);
+        assert.equal(await bubble.count(),1,'only one tooltip can own the current description');
+        await page.keyboard.press('Escape'); await hiddenHelp(); assert.equal(await describes('promptInput'),false);
+        await page.locator('#promptInput').blur();
+
+        // Pending hover for a previous target must not reveal stale text once the pointer moves on.
+        await page.locator('#sendButton').hover(); await page.waitForTimeout(120); await page.locator('#promptInput').hover();
+        await visibleHelp(); assert.match(await bubble.textContent(),/Typing alone sends nothing/);
+        assert.equal(await describes('sendButton'),false); assert.equal(await describes('promptInput'),true);
+        await page.keyboard.press('Escape'); await hiddenHelp(); await page.mouse.move(0,0);
+        console.log('PASS: '+name+': '+(reduced?'instant reduced-motion feedback':'interpolated enter/exit in top layer')+', superseded timers, one active tooltip and restored ARIA');
+      }
       const inputBeforeHelp = await page.locator('#composerForm').boundingBox();
       await page.locator('#sendButton').hover(); await visibleHelp(); await fits();
       assert.deepEqual(await page.locator('#composerForm').boundingBox(), inputBeforeHelp, 'help does not move the input or message layout');

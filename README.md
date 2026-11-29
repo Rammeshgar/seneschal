@@ -8,7 +8,7 @@ Seneschal gives OpenCode a personal workspace on Windows and WSL: per-session mo
 
 This is a public beta. It is useful today, but it is not a replacement for understanding which model provider you are using or what an approved tool action can change.
 
-**New here? Start with the [user guide](docs/USER-GUIDE.md).** It covers permissions, memory, voice, the companion, Activity, phone access and everyday workflows. Download the Windows/WSL installer from the [releases page](https://github.com/Rammeshgar/seneschal/releases). This source is Beta 28.
+**New here? Start with the [user guide](docs/USER-GUIDE.md).** It covers permissions, memory, voice, the companion, Activity, phone access and everyday workflows. Download the Windows/WSL installer from the [releases page](https://github.com/Rammeshgar/seneschal/releases). This source is Beta 29.
 
 ## What it is
 
@@ -33,7 +33,7 @@ The optional [live Agenttrail Map](docs/agenttrail-map.md) visualizes observed s
 - Browser speech and optional **NVIDIA cloud voice** are separate from the selected chat model. Cloud speech requires explicit consent and supported provider access; trial limits and provider processing still apply. Mic and speaker have separate mute controls.
 - The bundled **Seneschal 3D companion** follows listening, thinking and speaking. Move/resize it, dock it, rotate the camera, minimize it or open the full-screen companion view. Assets and Three.js modules are local.
 - **Wallpapers** includes nine animated scenes plus still/geometric options, full-scene interaction controls and reduced-motion support. No model or audio call is needed for the art.
-- English and **فارسی** include translated help and right-to-left panels, while drafts, chat content and technical paths retain their original values. Hover or hold a control for a short explanation.
+- English and **فارسی** include translated help and right-to-left panels, while drafts, chat content and technical paths retain their original values. Hover over a control, focus it with the keyboard, or hold it on a touch screen for a short explanation.
 - Compact sidebar shortcuts, collapsible prompt options and completed tool results keep the workspace usable on small screens. Motion feedback preserves document flow and respects reduced-motion settings.
 - **Private Phone Access** pairs your own browsers through Tailscale. The PC still runs the engine; gateway preparation and sensitive controls remain PC-only. Read the [setup guide](docs/PRIVATE-ACCESS-SETUP.md) before enabling it.
 

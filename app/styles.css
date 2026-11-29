@@ -258,9 +258,17 @@ html.theme-changing .theme-track b { transition-duration: 680ms; transition-timi
 .sidebar-footer > .wallpaper-shortcut #motionLabel { flex: 0 1 auto; min-width: 0; max-width: 80px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: right; color: var(--muted); font: 600 10px/1.3 var(--sans); }
 .wallpaper-shortcut:hover { border-color: var(--forest); }
 .wallpaper-shortcut:focus-visible { outline: 2px solid var(--forest); outline-offset: 2px; }
-.feature-help-tooltip { position: fixed; inset: auto; z-index: 1000; box-sizing: border-box; width: max-content; max-width: min(310px, calc(100dvw - 16px)); max-height: min(190px, calc(100dvh - 16px)); overflow-y: auto; overscroll-behavior: contain; margin: 0; padding: 11px 13px; border: 1px solid var(--line-strong); border-radius: 9px; color: var(--ink); background: var(--raised); box-shadow: var(--shadow-soft); font: 500 13px/1.55 var(--sans); letter-spacing: normal; text-align: start; overflow-wrap: anywhere; white-space: normal; cursor: default; }
+.feature-help-tooltip { position: fixed; inset: auto; z-index: 1000; box-sizing: border-box; width: max-content; max-width: min(310px, calc(100dvw - 16px)); max-height: min(190px, calc(100dvh - 16px)); overflow-y: auto; overscroll-behavior: contain; margin: 0; padding: 11px 13px; border: 1px solid var(--line-strong); border-radius: 9px; color: var(--ink); background: var(--raised); box-shadow: var(--shadow-soft); font: 500 13px/1.55 var(--sans); letter-spacing: normal; text-align: start; overflow-wrap: anywhere; white-space: normal; cursor: default; opacity: 0; transform: translateY(-4px) scale(.985); transform-origin: center top; pointer-events: none; }
+.feature-help-tooltip[data-placement="above"] { transform: translateY(4px) scale(.985); transform-origin: center bottom; }
+.feature-help-tooltip[data-placement="left"] { transform: translateX(4px) scale(.985); transform-origin: right center; }
+.feature-help-tooltip[data-placement="right"] { transform: translateX(-4px) scale(.985); transform-origin: left center; }
+.feature-help-tooltip.is-visible { opacity: 1; transform: none; pointer-events: auto; transition: opacity 180ms ease-out, transform 200ms cubic-bezier(.2,.75,.25,1); }
+.feature-help-tooltip.is-closing { transition: opacity 155ms ease-in, transform 155ms cubic-bezier(.4,0,.8,.5); }
 .feature-help-tooltip::backdrop { background: transparent; pointer-events: none; }
 .feature-help-tooltip[hidden] { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  .feature-help-tooltip, .feature-help-tooltip.is-visible, .feature-help-tooltip.is-closing { transform: none; transition: none; }
+}
 .language-settings { margin-block: 12px 18px; padding: 14px; border: 1px solid var(--line-strong); border-radius: 9px; background: var(--recessed); }
 .language-settings label { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin: 0; font-size: 14px; }
 .language-settings select { width: auto; min-width: 145px; min-height: 44px; margin: 0; padding: 8px 12px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--raised); }
@@ -291,7 +299,7 @@ html[lang="fa"] :is(.block-title,.rail-heading) { font-size: 12px; }
 html[lang="fa"] :is(.setting-card small,.voice-options-panel small,.send-hint) { line-height: 1.7; }
 html[lang="fa"] .feature-help-tooltip { line-height: 1.9; }
 html[lang="fa"] #promptInput { unicode-bidi: plaintext; line-height: 1.8; }
-html[lang="fa"] :is(.setting-card>span,.setting-card small,.sidebar-footer small,.tool-card small,.brand-copy small) { font-family: var(--sans); font-size: 10px; line-height: 1.7; }
+html[lang="fa"] :is(.setting-card small,.sidebar-footer small,.tool-card small,.brand-copy small) { font-family: var(--sans); font-size: 10px; line-height: 1.7; }
 html[lang="fa"] :is(.sidebar-footer .rail-link>span,.sidebar-footer .wallpaper-shortcut-label,.inspector .secondary-button) { font-family: var(--sans); font-size: 12px; }
 html[lang="fa"] .composer-footer .voice-button:not([data-active="none"]) .voice-label::after { content: "توقف"; }
 @media (max-width:680px) {
@@ -409,7 +417,10 @@ html[data-motion="still"] .topology::before, html[data-motion="still"] .topology
 .quick-card small { color: var(--muted); font-size: 9px; line-height: 1.4; }
 .quick-card > i { position: absolute; right: 9px; top: 8px; font: 650 8px/1 ui-monospace, monospace; font-style: normal; opacity: .55; }
 
-.message-scroll { position: relative; z-index: 1; min-height: 0; flex: 1; overflow-y: auto; scroll-behavior: smooth; }
+/* The message renderer assigns scrollTop repeatedly while streaming. A CSS
+   smooth-scroll on every assignment keeps restarting the animation; explicit
+   user navigation already asks for smooth behavior in app.js. */
+.message-scroll { position: relative; z-index: 1; min-height: 0; flex: 1; overflow-y: auto; scroll-behavior: auto; }
 .pinned-message-shelf { width: min(880px, calc(100% - 96px)); margin: 18px auto -10px; overflow: hidden; border: 1px solid color-mix(in srgb, var(--ochre) 34%, var(--line)); border-radius: 9px; background: color-mix(in srgb, var(--ochre) 5%, var(--raised)); box-shadow: var(--shadow-soft); }
 .pinned-message-shelf[hidden] { display: none; }
 .pinned-message-shelf > header { min-height: 36px; display: flex; align-items: center; justify-content: space-between; padding: 0 7px 0 10px; border-bottom: 1px solid var(--line); }
@@ -676,7 +687,15 @@ dialog::backdrop { background: rgba(7,9,8,.58); backdrop-filter: blur(5px); }
 .secondary-button { min-height: 36px; padding: 0 14px; border: 1px solid var(--line); border-radius: 7px; background: var(--recessed); color: var(--muted); cursor: pointer; font-size: 10px; font-weight: 650; }
 .secondary-button:hover { color: var(--ink); border-color: var(--line-strong); }
 .modal-error { margin-top: 9px; padding: 8px 9px; border: 1px solid color-mix(in srgb, var(--danger) 36%, var(--line)); border-radius: 6px; background: color-mix(in srgb, var(--danger) 8%, transparent); color: var(--danger); font-size: 9px; }
-.settings-modal { width: min(600px, calc(100vw - 30px)); }
+.settings-modal { width: min(760px, calc(100vw - 30px)); max-height: calc(100dvh - 30px); overflow: hidden; }
+.modal.settings-modal > form { display: grid; grid-template-rows: auto minmax(0, 1fr); max-height: calc(100dvh - 32px); padding: 0; }
+.settings-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 18px 24px; border-bottom: 1px solid var(--line); }
+.settings-heading > div { min-width: 0; }
+.settings-heading h2 { margin: 0; overflow-wrap: anywhere; }
+.settings-heading > button { flex: none; min-height: 44px; }
+.settings-content { min-width: 0; min-height: 0; padding: 8px 24px 24px; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
+.settings-content .modal-actions { flex-wrap: wrap; }
+.settings-content .modal-actions > button { min-height: 44px; max-width: 100%; overflow-wrap: anywhere; }
 .provider-modal { width: min(500px, calc(100vw - 30px)); }
 .provider-modal form { display: grid; gap: 13px; }
 .provider-modal h2, .provider-modal p { margin: 0; }
@@ -719,9 +738,9 @@ dialog::backdrop { background: rgba(7,9,8,.58); backdrop-filter: blur(5px); }
 .approval-announcement input { flex:none; margin-block-start:3px; accent-color:var(--forest); }
 .approval-announcement span { display:grid; gap:4px; }
 .approval-announcement small { color:var(--muted); font-size:12px; line-height:1.4; }
-.settings-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 20px 0; }
-.setting-card { display: grid; gap: 6px; padding: 13px; border: 1px solid var(--line); border-radius: 7px; background: var(--recessed); }
-.setting-card span { color: var(--faint); font: 650 7px/1 ui-monospace, monospace; text-transform: uppercase; letter-spacing: .08em; }
+.settings-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 20px 0; }
+.setting-card { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; min-width: 0; gap: 6px; padding: 14px; border: 1px solid var(--line); border-radius: 9px; background: var(--recessed); overflow-wrap: anywhere; }
+.setting-card > span { color: color-mix(in srgb, var(--ink) 74%, var(--muted)); font: 700 14px/1.45 var(--sans); text-transform: none; letter-spacing: .01em; }
 .setting-card strong { font-size: 11px; }.setting-card small { color: var(--muted); font-size: 8px; }
 .archive-setting { border-color: color-mix(in srgb, var(--clay) 32%, var(--line)); }
 .board-setting { border-color: color-mix(in srgb, var(--forest) 42%, var(--line)); }
@@ -736,16 +755,18 @@ dialog::backdrop { background: rgba(7,9,8,.58); backdrop-filter: blur(5px); }
 .archive-manager-empty { display: grid; gap: 6px; padding: 24px; border: 1px dashed var(--line); border-radius: 7px; color: var(--muted); text-align: center; }
 .archive-manager-empty strong { color: var(--ink); font-size: 11px; }
 .archive-manager-empty span { font-size: 9px; }
-.interactive-setting { width: 100%; color: var(--ink); text-align: left; cursor: pointer; border-color: color-mix(in srgb, var(--ochre) 30%, var(--line)); }
-.interactive-setting:hover { border-color: var(--ochre); background: color-mix(in srgb, var(--ochre) 6%, var(--recessed)); transform: translateY(-1px); }
-.interactive-setting { position: relative; padding-right: 34px; transition: border-color .16s ease, background .16s ease, transform .16s ease; }
-.interactive-setting::after { content: "›"; position: absolute; right: 13px; top: 50%; color: var(--muted); font: 500 18px/1 ui-monospace, monospace; transform: translateY(-50%); transition: color .16s ease, transform .16s ease; }
-.interactive-setting:hover::after, .interactive-setting:focus-visible::after { color: var(--ochre); transform: translate(2px, -50%); }
+.interactive-setting { width: 100%; color: var(--ink); text-align: start; cursor: pointer; border-color: color-mix(in srgb, var(--ochre) 30%, var(--line)); }
+.interactive-setting:hover { border-color: var(--ochre); background: color-mix(in srgb, var(--ochre) 6%, var(--recessed)); }
+.interactive-setting { position: relative; padding-inline-end: 34px; transition: border-color .16s ease, background-color .16s ease; --setting-chevron-shift: 2px; }
+.interactive-setting::after { content: "›"; position: absolute; inset-inline-end: 13px; top: 50%; color: var(--muted); font: 500 18px/1 ui-monospace, monospace; transform: translateY(-50%); transition: color .16s ease, transform .16s ease; }
+html[dir="rtl"] .interactive-setting { --setting-chevron-shift: -2px; }
+html[dir="rtl"] .interactive-setting::after { content: "‹"; }
+.interactive-setting:hover::after, .interactive-setting:focus-visible::after { color: var(--ochre); transform: translate(var(--setting-chevron-shift), -50%); }
 .interactive-setting:focus-visible { outline: 2px solid color-mix(in srgb, var(--ochre) 72%, transparent); outline-offset: 2px; }
 .provider-setting { border-color: color-mix(in srgb, var(--cobalt) 45%, var(--line)); }
-.chatgpt-setting { border-color: color-mix(in srgb, var(--cobalt) 36%, var(--line)); }.chatgpt-setting:hover { border-color: var(--cobalt); background: color-mix(in srgb, var(--cobalt) 7%, var(--recessed)); }.chatgpt-setting span { color: var(--cobalt); }
+.chatgpt-setting { border-color: color-mix(in srgb, var(--cobalt) 36%, var(--line)); }.chatgpt-setting:hover { border-color: var(--cobalt); background: color-mix(in srgb, var(--cobalt) 7%, var(--recessed)); }.chatgpt-setting > span { color: color-mix(in srgb, var(--cobalt) 60%, var(--ink)); }
 .chatgpt-usage-setting { border-color: color-mix(in srgb, var(--forest) 42%, var(--line)); }
-.chatgpt-usage-setting span { color: var(--forest); }
+.chatgpt-usage-setting > span { color: color-mix(in srgb, var(--forest) 70%, var(--ink)); }
 .account-usage-card { width: 100%; display: grid; gap: 5px; padding: 10px 11px; border: 1px solid color-mix(in srgb, var(--forest) 38%, var(--line)); border-radius: 8px; background: color-mix(in srgb, var(--forest) 7%, var(--recessed)); color: var(--ink); text-align: left; cursor: pointer; }
 .account-usage-card span { color: var(--forest); font: 700 7px/1 ui-monospace, monospace; text-transform: uppercase; letter-spacing: .08em; }
 .account-usage-card strong { font-size: 10px; }
@@ -753,7 +774,7 @@ dialog::backdrop { background: rgba(7,9,8,.58); backdrop-filter: blur(5px); }
 .account-usage-card:hover { border-color: var(--forest); transform: translateY(-1px); }
 .path-note { display: block; margin-top: 8px; overflow-wrap: anywhere; color: var(--faint); font: 600 8px/1.5 ui-monospace, monospace; }
 .motion-setting { grid-column: 1 / -1; border-color: color-mix(in srgb, var(--cobalt) 24%, var(--line)); }
-.settings-note { padding: 11px; border-left: 2px solid var(--ochre); background: color-mix(in srgb, var(--ochre) 5%, transparent); }
+.settings-note { padding: 11px; border-inline-start: 2px solid var(--ochre); background: color-mix(in srgb, var(--ochre) 5%, transparent); }
 
 .chat-space-modal { width: min(650px, calc(100vw - 30px)); }
 .chat-space-head { display: grid; grid-template-columns: 58px minmax(0,1fr); align-items: center; gap: 15px; }
@@ -1028,6 +1049,10 @@ button:focus-visible, select:focus-visible, textarea:focus-visible, input:focus-
   .permission-dock { padding: 12px; }
   .permission-content { grid-template-columns: 1fr; }
   .settings-grid { grid-template-columns: 1fr; }
+  .settings-heading { padding: 14px 16px; }
+  .settings-content { padding: 4px 16px 16px; }
+  .settings-content .modal-actions { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .settings-content .modal-actions > :last-child { grid-column: 1 / -1; }
   .chat-space-head { grid-template-columns: 44px minmax(0,1fr); }.chat-space-emblem { width: 42px; height: 42px; border-radius: 11px; }.chat-space-comparison { grid-template-columns: 1fr; }.chat-space-card { min-height: 122px; }
   .modal form { padding: 20px; }
   .log-row { grid-template-columns: 62px 1fr; }.log-row span { grid-column: 1 / -1; }
@@ -1099,6 +1124,7 @@ html[data-theme="day"] { --faint: #606b75; }
 .setting-card strong { font-size: 16px; }
 .rail-link { font-size: 13px; }
 .setting-card small, .board-agent-card p, .board-agent-activity span { font-size: 12px; line-height: 1.5; }
+.setting-card > small { color: color-mix(in srgb, var(--ink) 20%, var(--muted)); }
 button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--cobalt); outline-offset: 3px; }
 @media (max-width: 700px) {
   .message-list { width: calc(100% - 24px); }
