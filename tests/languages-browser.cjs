@@ -5,7 +5,7 @@ const {chromium}=require(process.argv[2]); const root=path.join(__dirname,'..');
 const read=n=>fs.readFileSync(path.join(root,n),'utf8'),app=read('app/app.js');
 const localeCode=app.slice(app.indexOf('/* SENESCHAL FEATURE HELP'));
 const extract=(a,b)=>app.slice(app.indexOf(a),app.indexOf(b,app.indexOf(a)));
-const owners=extract('  function syncPanelState()','  const motionPresets =')+extract('  function renderPermissions()','  function renderAll()')+extract('  function updateConversationClearance()','  function syncMessageMaximizeControl(');
+const owners=extract('  function isUnattendedSession(', '  function ordinarySessions(')+extract('  function syncPanelState()','  const motionPresets =')+extract('  function renderPermissions()','  function renderAll()')+extract('  function updateConversationClearance()','  function syncMessageMaximizeControl(');
 const html=read('app/index.html').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'').replace(/<link\b[^>]*>/gi,'');
 const out=path.join(root,'.test-temp/languages');fs.mkdirSync(out,{recursive:true});
 async function settle(page){await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));}

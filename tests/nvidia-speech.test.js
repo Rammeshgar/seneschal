@@ -4,7 +4,7 @@ const { API, CONSENT, validWave, transcript, createNvidiaSpeech } = require('../
 const { allowedRoute } = require('../scripts/private-access-policy.cjs');
 const clientCode = fs.readFileSync(path.join(__dirname, '../app/nvidia-speech.js'), 'utf8');
 function browser(globals = {}) {
-  const controls = Object.fromEntries(['voiceServiceSelect', 'nvidiaVoiceConsent', 'nvidiaVoiceNotice', 'nvidiaVoiceStatus', 'checkNvidiaVoice'].map(id => [id, { value: 'browser', checked: false, hidden: false, disabled: false, listeners: {}, addEventListener(type, handler) { this.listeners[type] = handler; } }]));
+  const controls = Object.fromEntries(['voiceServiceSelect', 'nvidiaVoiceConsent', 'nvidiaVoiceNotice', 'nvidiaVoiceStatus', 'checkNvidiaVoice', 'typedVoiceProviderSelect', 'typedNvidiaSpeechConsent', 'voiceApprovalAlerts', 'approvalNvidiaSpeechConsent'].map(id => [id, { value: 'browser', checked: false, hidden: false, disabled: false, listeners: {}, addEventListener(type, handler) { this.listeners[type] = handler; } }]));
   const window = {}, c = vm.createContext({ window, document: { getElementById: id => controls[id] }, localStorage: { getItem: () => null, setItem() {} }, AbortController, setTimeout, clearTimeout, navigator: {}, fetch: () => assert.fail('Unexpected external call'), ...globals });
   vm.runInContext(clientCode, c); return { voice: window.SeneschalNvidiaVoice, controls, c, window };
 }
@@ -23,6 +23,64 @@ test('voice is opt-in, cloud consent is required, and corrupt preferences cannot
   assert.equal(voice.selected(), false); assert.equal(controls.nvidiaVoiceNotice.hidden, true); assert.equal(controls.checkNvidiaVoice.disabled, true);
   controls.voiceServiceSelect.value = 'nvidia'; controls.voiceServiceSelect.listeners.change(); assert.equal(voice.ready(), false);
   controls.nvidiaVoiceConsent.checked = true; controls.nvidiaVoiceConsent.listeners.change(); assert.equal(voice.ready(), true);
+});
+test('typed NVIDIA configuration is read-only and its independent consent gates speech while Talk stays browser', async () => {
+  const calls = [], errors = [], states = [];
+  const b = browser({ fetch: async (route, options) => {
+    calls.push({ route, options });
+    if (options.method === 'GET') return { ok: true, json: async () => ({ configured: true }) };
+    return { ok: true, arrayBuffer: async () => new ArrayBuffer(8) };
+  } });
+  b.voice.init(); b.controls.typedVoiceProviderSelect.value = 'nvidia';
+  assert.equal(await b.voice.checkTypedConfiguration(), 'configured');
+  assert.equal(calls.length, 1); assert.equal(calls[0].route, '/workspace/nvidia-speech/status');
+  assert.equal(calls[0].options.body, undefined);
+  assert.equal(b.voice.readyTyped(), false); assert.equal(b.voice.ready(), false);
+  await b.voice.speakTyped('Private test', { onState() {}, onEnd() {}, onError(error) { errors.push(error.message); } });
+  assert.equal(calls.length, 1); assert.match(errors[0], /typed reply NVIDIA consent/);
+  b.controls.typedNvidiaSpeechConsent.checked = true;
+  assert.equal(b.voice.readyTyped(), true); assert.equal(b.voice.ready(), false);
+  let source;
+  b.window.AudioContext = class { constructor() {this.state='running';this.destination={};} async decodeAudioData(){return{};} createBufferSource(){source={connect(){},disconnect(){},start(){},stop(){}};return source;} };
+  await b.voice.speakTyped('Synthetic typed reply', { onState(stage) { states.push(stage); }, onEnd() {}, onError(error) { errors.push(error.message); } });
+  assert.equal(calls.at(-1).route, '/workspace/nvidia-speech/speak'); assert.equal(JSON.parse(calls.at(-1).options.body).text, 'Synthetic typed reply');
+  assert.deepEqual(states, ['Preparing voice', 'Speaking']);
+  const old = source.onended;
+  b.controls.voiceServiceSelect.value = 'nvidia'; b.controls.voiceServiceSelect.listeners.change();
+  assert.equal(source.onended, old, 'changing the Talk provider does not interrupt independent typed playback');
+  b.voice.cancelSpeech(); assert.equal(source.onended, null);
+  assert.equal(errors.length, 1);
+});
+
+test('NVIDIA approval synthesis requires independent consent and sends only a fixed generic phrase', async () => {
+  const calls = [], errors = [], states = [];
+  const b = browser({ fetch: async (route, options) => { calls.push({ route, options }); return { ok: true, arrayBuffer: async () => new ArrayBuffer(8) }; } });
+  b.voice.init(); b.controls.typedVoiceProviderSelect.value = 'nvidia'; b.controls.typedNvidiaSpeechConsent.checked = true;
+  b.controls.voiceApprovalAlerts.checked = true;
+  const handlers = { onState(stage) { states.push(stage); }, onEnd() {}, onError(error) { errors.push(error.message); }, text: 'not sent', permission: { pattern: 'private path' } };
+  await b.voice.speakApproval(handlers);
+  assert.equal(b.voice.readyApproval(), false); assert.equal(calls.length, 0); assert.match(errors[0], /separate NVIDIA approval-alert consent/);
+  b.controls.typedNvidiaSpeechConsent.checked = false; b.controls.approvalNvidiaSpeechConsent.checked = true;
+  let node;
+  b.window.AudioContext = class { constructor() { this.state = 'running'; this.destination = {}; } async decodeAudioData() { return {}; } createBufferSource() { node = { connect() {}, disconnect() {}, start() {}, stop() {} }; return node; } };
+  assert.equal(b.voice.readyApproval(), true); assert.equal(b.voice.readyTyped(), false); assert.equal(b.voice.ready(), false);
+  await b.voice.speakApproval(handlers);
+  assert.equal(calls.length, 1); assert.equal(calls[0].route, '/workspace/nvidia-speech/speak');
+  assert.deepEqual(JSON.parse(calls[0].options.body), { text: 'An approval is waiting for your review.' });
+  assert.equal(states.at(-1), 'Speaking');
+  const old = node.onended; b.controls.voiceServiceSelect.value = 'nvidia'; b.controls.voiceServiceSelect.listeners.change();
+  assert.equal(node.onended, old, 'Talk settings never interrupt an independent approval alert');
+  b.voice.cancelSpeech(); assert.equal(node.onended, null);
+  b.controls.voiceApprovalAlerts.checked = false; await b.voice.speakApproval(handlers); assert.equal(calls.length, 1);
+  b.controls.voiceApprovalAlerts.checked = true; b.controls.typedVoiceProviderSelect.value = 'local'; await b.voice.speakApproval(handlers); assert.equal(calls.length, 1);
+});
+
+test('typed NVIDIA setup describes missing configuration and old host without sending anything', async () => {
+  const responses=[{ok:true,json:async()=>({configured:false})},{ok:false,status:404},{ok:false,status:500}];
+  const b=browser({fetch:async(route,options)=>{assert.equal(route,'/workspace/nvidia-speech/status');assert.equal(options.method,'GET');return responses.shift();}});
+  assert.equal(await b.voice.checkTypedConfiguration(),'unconfigured');
+  assert.equal(await b.voice.checkTypedConfiguration(),'host');
+  assert.equal(await b.voice.checkTypedConfiguration(),'connection');
 });
 test('browser conversion generates bounded mono 16-bit 16 kHz WAV and rejects malformed audio', () => {
   const { voice } = browser(); const bytes = Buffer.from(voice.wave(new Float32Array(48000), 48000));
@@ -128,7 +186,7 @@ function talkFixture(nvidia = false) {
     setTimeout: fn => { const id = ++nextTimer; timers.set(id, fn); return id; }, clearTimeout: id => timers.delete(id)
   });
   const app = fs.readFileSync(path.join(__dirname, '../app/app.js'), 'utf8');
-  vm.runInContext(app.slice(app.indexOf('  function scheduleConversationListening('), app.indexOf('  function stopMediaRecording(')), context);
+  vm.runInContext(app.slice(app.indexOf('  function cleanSpeechText('), app.indexOf('  function stopMediaRecording(')), context);
   return { state, instances, timers, notices, stages, sent, played, feedback, context, cloud: () => cloudCallbacks, playback: () => playbackCallbacks };
 }
 
@@ -346,7 +404,7 @@ test('voice request IDs preserve the engine layout and ordering; waiting begins 
   const f = talkFixture(true), first = f.context.nextVoiceMessageID(), second = f.context.nextVoiceMessageID();
   assert.match(first, /^msg_[0-9a-f]{12}[0-9A-Za-z]{14}$/); assert.ok(second > first);
   const app = fs.readFileSync(path.join(__dirname, '../app/app.js'), 'utf8');
-  assert.match(app, /submittedMessageID = voiceMessageID \|\|/);
+  assert.match(app, /submittedMessageID = desktopVoice \|\| voiceMessageID \|\|/);
   assert.match(app, /messageID: submittedMessageID, model:/);
   assert.match(app, /if \(options.voice\) beginConversationTurn\(session, voiceMessageID\)/);
   assert.doesNotMatch(app, /refreshMessages\(true\)\.then\(speakLatestAssistant\)/);
@@ -387,4 +445,276 @@ test('concurrent idle events share one read-only reply check', async () => {
   const first = f.context.checkConversationReply(turn); await f.context.checkConversationReply(turn);
   assert.equal(calls, 2); release([voiceAnswer('msg_answer', turn.messageID, 'One answer')]); await first;
   assert.deepEqual(f.played, ['One answer']);
+});
+
+function typedFixture({ nvidiaSelected = false, typedCloud = false, typedProvider = 'local', hidden = false, localAvailable = true, availability = 'configured', approvalEnabled = false, approvalCloud = false } = {}) {
+  const f = talkFixture(nvidiaSelected), utterances = [], stages = [], cancellations = [], requests = [];
+  const session = { id: 'ses_synthetic', directory: 'synthetic-project' };
+  const controls = { voiceServiceSelect: { value: nvidiaSelected ? 'nvidia' : 'browser' }, voiceReplyStatus: {}, typedVoiceProviderSelect:{value:typedProvider},typedNvidiaSpeechConsent:{checked:typedCloud},typedNvidiaVoiceStatus:{},typedNvidiaVoiceNotice:{},settingsReplyVoiceStatus:{},approvalVoiceAlerts:{checked:approvalEnabled},voiceApprovalAlerts:{checked:approvalEnabled},approvalNvidiaSpeechConsent:{checked:approvalCloud},approvalVoiceRouteStatus:{},approvalPolicyVoiceRouteStatus:{} };
+  const preferences = new Map();
+  Object.assign(f.state, { conversationMode: false, currentSessionID: session.id, voiceSpeakerMuted: false, typedVoiceTurn: null, typedVoiceProvider: typedProvider, typedVoiceCloudEnabled: typedCloud, typedVoiceAvailability: availability, approvalVoiceAlerts: approvalEnabled, approvalVoiceCloudEnabled: approvalCloud, permissions: [] });
+  f.context.selectedSession = () => session;
+  f.context.$ = id => controls[id.slice(1)] || f.feedback;
+  f.context.document.hidden = hidden;
+  f.context.document.getElementById = id => controls[id] || null;
+  f.context.storage.set = (key, value) => preferences.set(key, value);
+  f.context.navigator.userActivation = { hasBeenActive: true };
+  f.context.window.SeneschalAres = { setState: stage => stages.push(stage) };
+  f.context.window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
+  f.context.window.speechSynthesis = {
+    getVoices() {
+      return [{ name: 'Cloud voice', lang: 'en-US', default: true, localService: false },
+        ...(localAvailable ? [{ name: 'Device voice', lang: 'en-US', default: false, localService: true }] : [])];
+    },
+    speak(utterance) { utterances.push(utterance); },
+    cancel() { cancellations.push('local'); }
+  };
+  f.context.window.SeneschalNvidiaVoice.cancelSpeech = () => cancellations.push('nvidia');
+  const alerts = [];
+  Object.assign(f.context.window.SeneschalNvidiaVoice,{readyTyped:()=>controls.typedVoiceProviderSelect.value==='nvidia'&&controls.typedNvidiaSpeechConsent.checked===true,prepareTypedPlayback:async()=>{},checkTypedConfiguration:async()=>availability,speakTyped:f.context.window.SeneschalNvidiaVoice.speak,
+    readyApproval:()=>controls.typedVoiceProviderSelect.value==='nvidia'&&controls.voiceApprovalAlerts.checked===true&&controls.approvalNvidiaSpeechConsent.checked===true,prepareApprovalPlayback:async()=>{},speakApproval:async (...args)=>{assert.equal(args.length,1); alerts.push(args[0]);}});
+  let messages = [], status = {};
+  f.context.api = async (route, options) => {
+    requests.push({ route, options });
+    return route === '/session/status' ? status : messages;
+  };
+  return { ...f, session, controls, preferences, stages, utterances, cancellations, requests, alerts,
+    setSnapshot(next, nextStatus = {}) { messages = next; status = nextStatus; }, setAvailability(value){availability=value;},
+    begin(messageID = 'msg_typed') { return f.context.beginTypedReplyTurn(session, messageID); },
+    ask(id) { const permission = { id, target: 'PRIVATE_TARGET' }; f.state.permissions.push(permission); return f.context.maybeAnnounceApproval(permission); } };
+}
+const typedUser = (id, sessionID = 'ses_synthetic') => ({ info: { id, role: 'user', sessionID, time: { created: 1 } }, parts: [] });
+const flush = () => new Promise(resolve => setImmediate(resolve));
+
+test('typed speaker defaults on and has a permanently reachable composer and settings toggle', () => {
+  const app = fs.readFileSync(path.join(__dirname, '../app/app.js'), 'utf8');
+  const html = fs.readFileSync(path.join(__dirname, '../app/index.html'), 'utf8');
+  assert.match(app, /voiceSpeakerMuted: storage.get\("seneschal-speaker-muted", false\) === true/);
+  const group = html.slice(html.indexOf('class="voice-live-controls"'), html.indexOf('id="voiceOptionsPanel"'));
+  assert.match(group, /<\/span>\s*<button[^>]+id="composerSpeakerButton"/);
+  assert.match(html, /id="composerSpeakerButton"[^>]+aria-label="Mute speaker"[^>]+aria-pressed="false"/);
+  assert.match(html, /id="settingsSpeakerButton"[^>]+data-voice-mute="speaker"/);
+  assert.match(html, /id="typedVoiceProviderSelect"[^>]*>\s*<option value="local">/);
+  assert.match(html, /id="typedNvidiaSpeechConsent"[^>]+aria-describedby="typedNvidiaSpeechHelp"/);
+  assert.match(html, /id="settingsReplyVoiceButton"[^>]+aria-controls="voiceOptionsPanel"/);
+  assert.match(app, /sendPrompt\(els.prompt.value, \{ typed: true \}\)/);
+});
+
+test('only an acknowledged originating typed turn can speak, including a minimized workspace', async () => {
+  const f = typedFixture({ hidden: true });
+  f.setSnapshot([typedUser('msg_old'), voiceAnswer('msg_old_reply', 'msg_old', 'Do not read history')]);
+  await f.context.checkTypedReply(); assert.equal(f.requests.length, 0);
+  const turn = f.begin();
+  await f.context.checkTypedReply(turn); assert.equal(f.requests.length, 0, 'not yet acknowledged');
+  f.setSnapshot([typedUser(turn.messageID), voiceAnswer('msg_current', turn.messageID, 'Current answer')], { ses_synthetic: { type: 'busy' } });
+  f.context.acceptTypedReplyTurn(turn); await flush();
+  assert.equal(f.utterances.length, 0); assert.equal(f.requests.length, 1, 'busy status avoids message fetch');
+  f.setSnapshot([typedUser(turn.messageID), voiceAnswer('msg_current', turn.messageID, 'Current answer')]);
+  await f.context.checkTypedReply(turn);
+  assert.equal(f.utterances.length, 1);
+  assert.equal(f.utterances[0].text, 'Current answer');
+  assert.equal(f.utterances[0].voice.name, 'Device voice');
+  assert.equal(f.played.length, 0, 'no NVIDIA or online voice used');
+  f.utterances[0].onstart(); assert.equal(f.state.typedVoiceStage, 'Speaking'); assert.equal(f.stages.at(-1), 'Speaking');
+  await f.context.checkTypedReply(turn); assert.equal(f.utterances.length, 1);
+  f.utterances[0].onend();
+  assert.equal(f.state.typedVoiceTurn, null); assert.equal(f.stages.at(-1), 'Idle');
+  await f.context.checkTypedReply(turn); assert.equal(f.utterances.length, 1);
+  assert.ok(f.requests.every(request => !request.options.method && request.options.directory === f.session.directory));
+});
+
+test('typed narration skips incomplete, tool, hidden synthetic and other-device answers', async () => {
+  const f = typedFixture(), turn = f.begin();
+  const user = typedUser(turn.messageID);
+  const tool = voiceAnswer('msg_tool', turn.messageID, 'Working on it', { finish: 'tool-calls' });
+  const stream = voiceAnswer('msg_partial', turn.messageID, 'Streaming', { time: { created: 1 } });
+  const outside = voiceAnswer('msg_other', turn.messageID, 'Outside', { sessionID: 'ses_unrelated' });
+  const summary = voiceAnswer('msg_summary', turn.messageID, 'Summary', { summary: true });
+  f.setSnapshot([user, tool, stream, outside, summary]);
+  f.context.acceptTypedReplyTurn(turn); await flush();
+  assert.equal(f.utterances.length, 0);
+  const final = voiceAnswer('msg_final', turn.messageID, 'Final answer.');
+  final.parts.push({ type: 'text', synthetic: true, text: 'Internal hidden text' }, { type: 'reasoning', text: 'Private reasoning' });
+  f.setSnapshot([user, tool, outside, summary, final]);
+  await f.context.checkTypedReply(turn);
+  assert.equal(f.utterances[0].text, 'Final answer.');
+  f.utterances[0].onend();
+  const next = f.begin('msg_fresh'); f.setSnapshot([typedUser(next.messageID), voiceAnswer('msg_fresh_reply', next.messageID, 'Stale after another device'), typedUser('msg_other_user')]);
+  f.context.acceptTypedReplyTurn(next); await flush();
+  assert.equal(f.utterances.length, 1); assert.equal(f.state.typedVoiceTurn, null);
+});
+
+test('speaker mute immediately cancels typed speech, persists and never replays when unmuted', async () => {
+  const f = typedFixture(), waiting = f.begin('msg_waiting');
+  f.setSnapshot([typedUser(waiting.messageID), voiceAnswer('msg_wait_answer', waiting.messageID, 'Pending answer')]);
+  f.context.setVoiceSpeakerMuted(true);
+  f.context.acceptTypedReplyTurn(waiting); await flush();
+  assert.equal(f.utterances.length, 0); assert.equal(f.preferences.get('seneschal-speaker-muted'), true);
+  assert.equal(f.begin(), undefined, 'muted sends cannot arm speech');
+  f.context.setVoiceSpeakerMuted(false); assert.equal(f.preferences.get('seneschal-speaker-muted'), false);
+  assert.equal(f.utterances.length, 0);
+  const playing = f.begin('msg_playing');
+  f.setSnapshot([typedUser(playing.messageID), voiceAnswer('msg_play_answer', playing.messageID, 'A'.repeat(500))]);
+  f.context.acceptTypedReplyTurn(playing); await flush();
+  const previous = f.utterances[0]; previous.onstart();
+  f.context.setVoiceSpeakerMuted(true);
+  assert.equal(f.state.typedVoiceTurn, null); assert.equal(f.state.typedVoiceStage, '');
+  assert.ok(f.cancellations.includes('local')); previous.onend(); previous.onerror();
+  f.context.setVoiceSpeakerMuted(false); assert.equal(f.utterances.length, 1, 'late callbacks did not start another chunk');
+});
+
+test('switching sessions or a new turn invalidates a late read-only reply check', async () => {
+  const f = typedFixture(), turn = f.begin(); let release;
+  f.context.api = route => route === '/session/status' ? Promise.resolve({}) : new Promise(resolve => { release = resolve; });
+  f.context.acceptTypedReplyTurn(turn); await flush();
+  f.state.currentSessionID = 'ses_other';
+  release([typedUser(turn.messageID), voiceAnswer('msg_late', turn.messageID, 'Late answer')]); await flush();
+  assert.equal(f.utterances.length, 0);
+  f.state.currentSessionID = f.session.id;
+  const newer = f.begin('msg_newer');
+  assert.ok(newer); assert.notEqual(newer, turn);
+  await f.context.checkTypedReply(turn);
+  assert.equal(f.state.typedVoiceTurn, newer);
+});
+
+test('typed narration uses local voices by default even if NVIDIA is selected for Talk; cloud requires separate explicit opt-in', async () => {
+  const f = typedFixture({ nvidiaSelected: true });
+  let turn = f.begin(); f.setSnapshot([typedUser(turn.messageID), voiceAnswer('msg_local', turn.messageID, 'Default local answer')]);
+  f.context.acceptTypedReplyTurn(turn); await flush();
+  assert.equal(f.utterances.length, 1); assert.equal(f.played.length, 0); f.utterances[0].onend();
+  f.controls.voiceServiceSelect.value = 'browser'; // Typed provider selection never changes Talk.
+  f.context.setTypedVoiceProvider('nvidia'); await flush();
+  assert.equal(f.controls.voiceServiceSelect.value, 'browser');
+  assert.equal(f.preferences.get('seneschal-typed-voice-provider'),'nvidia');
+  assert.equal(f.begin('msg_no_consent'),undefined);assert.equal(f.utterances.length,1);assert.equal(f.played.length,0);
+  f.context.setTypedCloudConsent(true); await flush();
+  turn = f.begin('msg_cloud'); f.setSnapshot([typedUser(turn.messageID), voiceAnswer('msg_cloud_answer', turn.messageID, 'Opted-in cloud answer')]);
+  f.context.acceptTypedReplyTurn(turn); await flush();
+  assert.deepEqual(f.played, ['Opted-in cloud answer']); assert.equal(f.utterances.length, 1);
+  f.playback().onState('Speaking'); assert.equal(f.state.typedVoiceStage, 'Speaking');
+  f.context.setVoiceSpeakerMuted(true); f.playback().onEnd(); f.playback().onError();
+  assert.ok(f.cancellations.includes('nvidia'));
+  f.context.setVoiceSpeakerMuted(false);
+  f.context.window.SeneschalNvidiaVoice.readyTyped = () => false;
+  turn = f.begin('msg_no_consent'); f.setSnapshot([typedUser(turn.messageID), voiceAnswer('msg_no_consent_answer', turn.messageID, 'Do not upload')]);
+  f.context.acceptTypedReplyTurn(turn); await flush();
+  assert.deepEqual(f.played, ['Opted-in cloud answer']); assert.equal(f.utterances.length, 1);
+  assert.match(f.controls.voiceReplyStatus.textContent, /Review typed-reply consent/);
+});
+
+test('NVIDIA not configured keeps the selected provider and never falls back to local narration', async () => {
+  const f=typedFixture({availability:'unconfigured'});f.context.setTypedVoiceProvider('nvidia');await flush();
+  assert.match(f.controls.typedNvidiaVoiceStatus.textContent,/not configured/);assert.equal(f.controls.typedVoiceProviderSelect.value,'nvidia');
+  f.context.setTypedCloudConsent(true);const turn=f.begin();f.setSnapshot([typedUser(turn.messageID),voiceAnswer('msg_unconfigured',turn.messageID,'Keep text local')]);f.context.acceptTypedReplyTurn(turn);await flush();await flush();
+  assert.deepEqual(f.played,[]);assert.deepEqual(f.utterances,[]);assert.equal(f.state.typedVoiceTurn,null);
+  assert.equal(f.state.typedVoiceProvider,'nvidia');assert.match(f.controls.voiceReplyStatus.textContent,/not configured/);
+  f.setAvailability('configured');await f.context.refreshTypedVoiceAvailability();
+  const retry=f.begin('msg_retry');f.setSnapshot([typedUser(retry.messageID),voiceAnswer('msg_retry_answer',retry.messageID,'New reply')]);f.context.acceptTypedReplyTurn(retry);await flush();
+  assert.deepEqual(f.played,['New reply']);
+  f.context.setTypedVoiceProvider('local');assert.ok(f.cancellations.includes('nvidia'));assert.equal(f.preferences.get('seneschal-typed-voice-nvidia'),false);
+  f.playback().onEnd();f.playback().onError();assert.equal(f.state.typedVoiceTurn,null);assert.equal(f.utterances.length,0);
+  f.context.setTypedVoiceProvider('nvidia');assert.equal(f.begin('msg_requires_fresh_consent'),undefined);
+});
+
+test('NVIDIA-selected approvals stay silent until separate consent, even with typed NVIDIA narration enabled', async () => {
+  const f = typedFixture({ typedProvider:'nvidia', typedCloud:true, approvalEnabled:true });
+  await f.ask('p_1');
+  assert.equal(f.alerts.length,0); assert.equal(f.utterances.length,0);
+  assert.match(f.controls.approvalVoiceRouteStatus.textContent,/separate NVIDIA alert consent/);
+  f.context.setApprovalCloudConsent(true); await flush();
+  assert.equal(f.preferences.get('seneschal-approval-voice-nvidia'),true); assert.equal(f.alerts.length,0,'consent does not replay a pending alert');
+  await f.ask('p_2'); assert.equal(f.alerts.length,1); assert.equal(f.utterances.length,0);
+  f.alerts[0].onState('Speaking'); assert.match(f.controls.approvalVoiceRouteStatus.textContent,/with NVIDIA/);
+  f.alerts[0].onEnd(); assert.match(f.controls.approvalVoiceRouteStatus.textContent,/Last approval alert: NVIDIA/);
+  assert.equal(f.state.approvalVoiceTurn,null);
+});
+
+test('approval failures and unavailable providers retain the selected route without fallback', async () => {
+  const f = typedFixture({ typedProvider:'nvidia', approvalEnabled:true, approvalCloud:true, availability:'unconfigured' });
+  await f.ask('p_1'); assert.equal(f.alerts.length,0); assert.equal(f.utterances.length,0); assert.match(f.controls.approvalVoiceRouteStatus.textContent,/No Browser voice was used/);
+  f.setAvailability('configured'); await f.context.refreshTypedVoiceAvailability(); await f.ask('p_2');
+  assert.equal(f.alerts.length,1); f.alerts[0].onError();
+  assert.equal(f.utterances.length,0); assert.match(f.controls.approvalVoiceRouteStatus.textContent,/No Browser voice was used/);
+  assert.equal(f.controls.typedVoiceProviderSelect.value,'nvidia');
+});
+
+test('approval playback is canceled before typed reply playback and stale alert callbacks cannot stop the answer', async () => {
+  const f = typedFixture({ typedProvider:'nvidia', typedCloud:true, approvalEnabled:true, approvalCloud:true });
+  const turn=f.begin(); await f.ask('p_1'); await f.ask('p_2'); assert.equal(f.alerts.length,1,'no simultaneous reminders');
+  const stale=f.alerts[0]; stale.onState('Speaking');
+  f.setSnapshot([typedUser(turn.messageID),voiceAnswer('msg_final',turn.messageID,'New reply')]);
+  f.context.acceptTypedReplyTurn(turn); await flush();
+  assert.deepEqual(f.cancellations,['nvidia']); assert.deepEqual(f.played,['New reply']);
+  f.playback().onState('Speaking'); stale.onState('Speaking'); stale.onEnd(); stale.onError();
+  assert.deepEqual(f.cancellations,['nvidia']); assert.equal(f.state.typedVoiceStage,'Speaking');
+  await f.ask('p_3'); assert.equal(f.alerts.length,1,'do not interrupt spoken reply');
+});
+
+test('mute, switching provider, and withdrawing approval consent cancel alerts without replaying them', async () => {
+  const f=typedFixture({ typedProvider:'nvidia', approvalEnabled:true, approvalCloud:true });
+  await f.ask('p_1'); f.context.setVoiceSpeakerMuted(true); f.context.setVoiceSpeakerMuted(false);
+  assert.deepEqual(f.cancellations,['nvidia']); assert.equal(f.alerts.length,1);
+  await f.ask('p_2'); f.context.setApprovalCloudConsent(false); assert.deepEqual(f.cancellations,['nvidia','nvidia']);
+  f.context.setApprovalCloudConsent(true); await f.ask('p_3'); f.context.setTypedVoiceProvider('local');
+  assert.deepEqual(f.cancellations,['nvidia','nvidia','nvidia']); assert.equal(f.preferences.get('seneschal-approval-voice-nvidia'),false);
+  await f.ask('p_4'); assert.equal(f.utterances.length,1); assert.equal(f.utterances[0].voice.localService,true);
+  f.utterances[0].onstart(); assert.match(f.controls.approvalVoiceRouteStatus.textContent,/Browser device-local/);
+  f.context.setApprovalVoiceAlerts(false); assert.equal(f.cancellations.at(-1),'local'); assert.equal(f.controls.voiceApprovalAlerts.checked,false); assert.equal(f.controls.approvalVoiceAlerts.checked,false);
+  await f.ask('p_5'); assert.equal(f.utterances.length,1);
+});
+
+test('a local speech failure never silently selects an online voice or uploads text', async () => {
+  const f = typedFixture({ localAvailable: false }), turn = f.begin();
+  f.setSnapshot([typedUser(turn.messageID), voiceAnswer('msg_unavailable', turn.messageID, 'No fallback test')]);
+  f.context.acceptTypedReplyTurn(turn); await flush();
+  assert.equal(f.utterances.length, 0); assert.equal(f.played.length, 0);
+  assert.match(f.controls.voiceReplyStatus.textContent, /device-local voice/);
+  assert.equal(f.state.typedVoiceTurn, null);
+});
+
+test('typed spoken prose is chunked and code fences and private message parts are not read', async () => {
+  const f = typedFixture(), turn = f.begin();
+  const prose = 'Here is a sentence to read aloud. '.repeat(30);
+  const final = voiceAnswer('msg_long', turn.messageID, prose + '\n```js\nPRIVATE_CODE\n```');
+  f.setSnapshot([typedUser(turn.messageID), final]);
+  f.context.acceptTypedReplyTurn(turn); await flush();
+  for (let i = 0; i < f.utterances.length; i++) f.utterances[i].onend();
+  assert.ok(f.utterances.length > 1);
+  assert.ok(f.utterances.every(utterance => utterance.text.length <= 240 && !utterance.text.includes('PRIVATE_CODE')));
+  assert.match(f.utterances.map(utterance => utterance.text).join(' '), /Code block omitted/);
+});
+
+test('ordinary typed send arms its exact message ID only once; uncertain delivery and internally generated sends do not speak', async () => {
+  const f = typedFixture(), noop = () => {};
+  f.context.CustomEvent = class { constructor(type, options) {this.type=type;this.detail=options?.detail;} };
+  f.context.window.dispatchEvent = noop;
+  Object.assign(f.state, { openCodeCommands: [], selectedAgent: 'build', selectedVariants: {}, statuses: {} });
+  Object.assign(f.context, {
+    selectedModel: () => ({ providerID: 'synthetic', id: 'fixture', value: 'synthetic/fixture' }),
+    expandSessionReferences: async value => value, setPromptDeliveryStatus: noop, promptToolRestrictions: () => ({}), runtimeInstructionSystem: () => '',
+    renderAttachments: noop, renderHeader: noop, renderMessages: noop, updateConversationClearance: noop, log: noop, refreshMessages: noop
+  });
+  const app = fs.readFileSync(path.join(__dirname, '../app/app.js'), 'utf8');
+  vm.runInContext(app.slice(app.indexOf('  async function sendPrompt('), app.indexOf('  async function expandSessionReferences(')), f.context);
+  f.context.submitSessionInput = async (id, dir, body, ready) => {
+    ready();
+    assert.match(body.messageID, /^msg_[0-9a-f]{12}[0-9A-Za-z]{14}$/);
+    assert.equal(f.state.typedVoiceTurn.messageID, body.messageID);
+    assert.equal(f.state.typedVoiceTurn.accepted, false);
+    f.setSnapshot([typedUser(body.messageID), voiceAnswer('msg_final', body.messageID, 'Acknowledged answer')]);
+    // The engine may already have returned an idle event; it must not speak
+    // before acknowledgement of the user's send.
+    await f.context.checkTypedReply(); assert.equal(f.requests.length, 0);
+  };
+  assert.equal(await f.context.sendPrompt('My typed question', { typed: true }), true);
+  await flush(); assert.equal(f.utterances.length, 1); f.utterances[0].onend();
+  f.context.submitSessionInput = async (_id, _dir, body, ready) => {
+    ready(); f.setSnapshot([typedUser(body.messageID), voiceAnswer('msg_uncertain', body.messageID, 'Must not read ambiguous delivery')]);
+    throw Object.assign(Error('uncertain'), { inputMayHaveReachedEngine: true });
+  };
+  assert.equal(await f.context.sendPrompt('Another typed question', { typed: true }), false);
+  await f.context.checkTypedReply(); assert.equal(f.utterances.length, 1); assert.equal(f.state.typedVoiceTurn, null);
+  f.context.submitSessionInput = async (_id, _dir, _body, ready) => ready();
+  assert.equal(await f.context.sendPrompt('Generated task'), true);
+  assert.equal(f.state.typedVoiceTurn, null); assert.equal(f.utterances.length, 1);
 });

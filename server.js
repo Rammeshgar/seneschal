@@ -111,6 +111,10 @@ const staticFiles = new Map([
   ['/workspace/memory.css', ['memory.css', 'text/css; charset=utf-8']],
   ['/workspace/approval-review.js', ['approval-review.js', 'application/javascript; charset=utf-8']],
   ['/workspace/approval-review.css', ['approval-review.css', 'text/css; charset=utf-8']],
+  ['/workspace/unattended-documents.js', ['unattended-documents.js', 'application/javascript; charset=utf-8']],
+  ['/workspace/unattended-documents.css', ['unattended-documents.css', 'text/css; charset=utf-8']],
+  ['/workspace/task-reference-scope.js', ['task-reference-scope.js', 'application/javascript; charset=utf-8']],
+  ['/workspace/task-reference-scope.css', ['task-reference-scope.css', 'text/css; charset=utf-8']],
   ["/", ["index.html", "text/html; charset=utf-8"]],
   ["/index.html", ["index.html", "text/html; charset=utf-8"]],
   ["/workspace/styles.css", ["styles.css", "text/css; charset=utf-8"]],
@@ -120,6 +124,7 @@ const staticFiles = new Map([
   ["/workspace/ares-scene.js", ["ares-scene.js", "application/javascript; charset=utf-8"]],
   ["/workspace/ares.css", ["ares.css", "text/css; charset=utf-8"]],
   ["/workspace/assets/ares/ares.glb", ["assets/ares/ares.glb", "model/gltf-binary"]],
+  ["/workspace/assets/ares/ares-atelier.glb", ["assets/ares/ares-atelier.glb", "model/gltf-binary"]],
   ["/workspace/assets/ares/three.module.js", ["assets/ares/three.module.js", "application/javascript; charset=utf-8"]],
   ["/workspace/assets/ares/GLTFLoader.js", ["assets/ares/GLTFLoader.js", "application/javascript; charset=utf-8"]],
   ["/workspace/assets/ares/BufferGeometryUtils.js", ["assets/ares/BufferGeometryUtils.js", "application/javascript; charset=utf-8"]],
@@ -443,21 +448,52 @@ function upstreamHeaders(request) {
 }
 
 function proxyRequest(request, response, stripApi = true) {
-  const proxied = http.request(
-    { hostname: host, port: upstreamPort, path: upstreamPath(request.url, stripApi), method: request.method, headers: upstreamHeaders(request) },
-    (upstreamResponse) => {
-      const outgoing = { ...upstreamResponse.headers, "cache-control": "no-store", "x-content-type-options": "nosniff" };
-      delete outgoing["content-security-policy"];
-      delete outgoing["www-authenticate"];
-      response.writeHead(upstreamResponse.statusCode || 502, outgoing);
-      upstreamResponse.pipe(response);
-    }
-  );
-  proxied.on("error", (error) => {
-    if (response.headersSent) return response.destroy(error);
+  // Reloading a browser closes its live event stream and any outstanding
+  // reads. Those connections belong to this request, not the workspace host.
+  // Clean up both sides and contain late stream errors instead of allowing an
+  // interrupted proxy stream to terminate the Node process. Never retry a
+  // request here: OpenCode may already have accepted a submitted operation.
+  let upstreamResponse;
+  let proxied;
+  let cancelled = false;
+  const cancel = () => {
+    if (cancelled) return;
+    cancelled = true;
+    if (upstreamResponse && !upstreamResponse.destroyed) upstreamResponse.destroy();
+    if (proxied && !proxied.destroyed) proxied.destroy();
+  };
+  const failed = (error) => {
+    if (cancelled) return;
+    if (response.destroyed || response.writableEnded) return cancel();
+    cancel();
+    if (response.headersSent) return response.destroy();
     response.writeHead(502, { ...securityHeaders, "content-type": "application/json; charset=utf-8" });
     response.end(JSON.stringify({ error: `OpenCode connection error: ${error.message}` }));
-  });
+  };
+  proxied = http.request(
+    { hostname: host, port: upstreamPort, path: upstreamPath(request.url, stripApi), method: request.method, headers: upstreamHeaders(request) },
+    (incoming) => {
+      upstreamResponse = incoming;
+      // pipe() forwards data, not source errors. Keep the error handler even
+      // after cancellation because IncomingMessage may emit a late error.
+      incoming.on("error", failed);
+      incoming.once("aborted", () => failed(new Error("OpenCode response interrupted.")));
+      if (cancelled || response.destroyed || response.writableEnded) {
+        if (!incoming.destroyed) incoming.destroy();
+        return cancel();
+      }
+      const outgoing = { ...incoming.headers, "cache-control": "no-store", "x-content-type-options": "nosniff" };
+      delete outgoing["content-security-policy"];
+      delete outgoing["www-authenticate"];
+      response.writeHead(incoming.statusCode || 502, outgoing);
+      incoming.pipe(response);
+    }
+  );
+  proxied.on("error", failed);
+  request.on("error", cancel);
+  request.once("aborted", cancel);
+  response.on("error", cancel);
+  response.once("close", () => { if (!response.writableFinished) cancel(); });
   request.pipe(proxied);
 }
 
@@ -1035,6 +1071,7 @@ let projectDeskUsageTimer;
 const activityStartup = createActivityStartup({ root: installDirectory, start: options => activity.start(options) });
 const maintenance = require('./scripts/maintenance-server').createMaintenance({ root: installDirectory, distribution: wslDistribution, linuxHome: wslLinuxHome, openCodeExecutable, shutdown, activity });
 const phoneAccess = require('./scripts/phone-access-control.cjs').createPhoneAccessControl({ port: publicPort });
+const desktopCompanion = require('./scripts/desktop-companion.cjs').createDesktopCompanion({ root: installDirectory, dataDirectory, openWorkspace: intent => launchWorkspaceBrowser(intent, { companion: true }), directTalk: ownsInstanceLock });
 const nvidiaSpeech = require('./scripts/nvidia-speech.cjs').createNvidiaSpeech({ authFile: path.win32.join(wslHome, '.local', 'share', 'opencode', 'auth.json') });
 
 // The host owns scoped memory retrieval. The existing loopback engine and
@@ -1059,6 +1096,106 @@ function memoryEngineRequest({method, url, body, limit = 1024 * 1024}) {
     engine.on('error',reject); engine.end(payload || undefined);
   });
 }
+
+// Document-only unattended work never uses the normal project's working
+// directory. Its separate, empty workspace belongs to the installation.
+// Unsupported or redirected installation paths disable this feature only.
+function unattendedEngineDirectory(directory) {
+  if (process.platform !== 'win32' || typeof directory !== 'string' || !/^[A-Za-z]:\\/.test(directory)) return null;
+  try {
+    const absolute = path.win32.normalize(directory);
+    if (absolute.toLowerCase() !== directory.toLowerCase() || fs.realpathSync.native(directory).toLowerCase() !== absolute.toLowerCase()) return null;
+    const staging = path.win32.join(absolute, 'unattended-documents', 'workspace');
+    const parts = staging.slice(3).split('\\');
+    if (parts.some(part => !part || /[\x00-\x1f\x7f<>:"|?*\/]/.test(part) || /[. ]$/.test(part) || /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part))) return null;
+    return `/mnt/${staging[0].toLowerCase()}/${parts.join('/')}`;
+  } catch { return null; }
+}
+
+// This adapter is intentionally not an OpenCode proxy. The controller builds
+// every request; callers cannot supply a method, URL, command or permission
+// reply. Reinforce the exact no-tool session and prompt shapes at transport.
+function unattendedEngineTarget(method, url, body, directory) {
+  const record = value => Boolean(value && typeof value === 'object' && !Array.isArray(value));
+  const exactKeys = (value, names) => record(value) && Object.keys(value).length === names.length && names.every(key => Object.hasOwn(value, key));
+  const text = (value, max) => typeof value === 'string' && value.length > 0 && value.length <= max;
+  const identifier = value => text(value, 256) && /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/.test(value);
+  const canonicalDirectory = value => text(value, 2048) && value.startsWith('/') && value !== '/' && !/[\\\x00-\x1f\x7f]/.test(value) && path.posix.normalize(value) === value && !value.endsWith('/');
+  if (!canonicalDirectory(directory) || typeof url !== 'string' || url.length > 8192 || /[\x00-\x20\x7f#]/.test(url)) return null;
+  if (method === 'GET' && url === '/global/health' && body === undefined) return url;
+  const split = url.indexOf('?');
+  if (split < 0 || url.indexOf('?', split + 1) !== -1) return null;
+  const route = url.slice(0, split), query = new URLSearchParams(url.slice(split + 1));
+  const selected = query.get('directory');
+  if ([...query].length !== 1 || !canonicalDirectory(selected)) return null;
+  const session = /^\/session\/ses[A-Za-z0-9_-]{1,253}$/;
+  const endpoint = /^\/session\/ses[A-Za-z0-9_-]{1,253}\/(prompt_async|message|abort)$/;
+  // Only a parent/session GET may inspect the chosen working directory. Every
+  // other operation stays in the installation's own empty workspace.
+  if (method === 'GET' && session.test(route) && body === undefined) return `${route}?${new URLSearchParams({ directory: selected })}`;
+  if (selected !== directory) return null;
+  if (route === '/session' && method === 'POST') {
+    if (!exactKeys(body, ['title', 'permission']) || typeof body.title !== 'string' || !/^\[Unattended docs\] doc_[a-f0-9]{32}$/.test(body.title) || !Array.isArray(body.permission) || body.permission.length !== 1) return null;
+    const rule = body.permission[0];
+    if (!exactKeys(rule, ['permission', 'pattern', 'action']) || rule.permission !== '*' || rule.pattern !== '*' || rule.action !== 'deny') return null;
+  } else {
+    const match = route.match(endpoint);
+    if (!match) return null;
+    if (match[1] === 'message') { if (method !== 'GET' || body !== undefined) return null; }
+    else if (match[1] === 'abort') { if (method !== 'POST' || body !== undefined) return null; }
+    else {
+      if (method !== 'POST' || !exactKeys(body, ['messageID', 'agent', 'tools', 'model', 'system', 'parts']) || typeof body.messageID !== 'string' || !/^msg_[a-f0-9]{12}[A-Za-z0-9]{14}$/.test(body.messageID) || body.agent !== 'plan' || !exactKeys(body.tools, ['*']) || body.tools['*'] !== false ||
+          !exactKeys(body.model, ['providerID','modelID']) || !identifier(body.model.providerID) || !identifier(body.model.modelID) || !text(body.system, 8192) || !Array.isArray(body.parts) || body.parts.length !== 1 || !exactKeys(body.parts[0], ['type','text']) || body.parts[0].type !== 'text' || !text(body.parts[0].text, 512 * 1024)) return null;
+    }
+  }
+  return `${route}?${new URLSearchParams({ directory: selected })}`;
+}
+
+const unattendedDirectory = unattendedEngineDirectory(dataDirectory);
+function unattendedEngineRequest({method, url, body, limit = 1024 * 1024}) {
+  return new Promise((resolve, reject) => {
+    const target = unattendedEngineTarget(method, url, body, unattendedDirectory);
+    if (!target || !Number.isSafeInteger(limit) || limit < 1 || limit > 1024 * 1024) return reject(new Error('Invalid document task engine request.'));
+    const payload = body === undefined ? null : Buffer.from(JSON.stringify(body));
+    if (payload && payload.length > 512 * 1024) return reject(new Error('Document task engine request is too large.'));
+    const headers = { authorization: upstreamAuthorization, accept: 'application/json', 'accept-encoding': 'identity' };
+    if (payload) Object.assign(headers, { 'content-type': 'application/json', 'content-length': payload.length });
+    let reply, settled = false, deadline;
+    const finish = (error, value) => {
+      if (settled) return;
+      settled = true; clearTimeout(deadline);
+      if (error) { reject(error); } else resolve(value);
+    };
+    const failure = () => new Error('OpenCode did not confirm the document task request.');
+    const engine = http.request({ hostname: host, port: upstreamPort, path: target, method, headers, timeout: method === 'GET' ? 4500 : 12000 }, incoming => {
+      reply = incoming;
+      const chunks = []; let total = 0;
+      if (incoming.headers['content-encoding'] && incoming.headers['content-encoding'] !== 'identity') { finish(failure()); incoming.destroy(); return; }
+      incoming.on('data', chunk => {
+        total += chunk.length;
+        if (total > limit) { finish(failure()); incoming.destroy(); } else if (!settled) chunks.push(chunk);
+      });
+      incoming.on('error', () => finish(failure()));
+      incoming.on('aborted', () => finish(failure()));
+      incoming.on('end', () => {
+        if (settled) return;
+        let data = null;
+        if (total) { try { data = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { finish(failure()); return; } }
+        finish(null, { status: incoming.statusCode, data });
+      });
+    });
+    const timeout = () => { finish(failure()); reply?.destroy(); engine.destroy(); };
+    deadline = setTimeout(timeout, method === 'GET' ? 5500 : 13000);
+    engine.on('timeout', timeout);
+    engine.on('error', () => finish(failure()));
+    engine.end(payload || undefined);
+  });
+}
+let unattendedDocuments = null;
+if (ownsInstanceLock && unattendedDirectory) {
+  try { unattendedDocuments = require('./scripts/unattended-documents.cjs').createUnattendedDocuments({ dataDirectory, engineDirectory: unattendedDirectory, engineRequest: unattendedEngineRequest }); }
+  catch { console.warn('Unattended document tasks are unavailable for this installation.'); }
+}
 const memoryDirectory = path.join(dataDirectory,'memory');
 const memoryStore = require('./scripts/memory-store.cjs').createMemoryStore({directory:memoryDirectory});
 let memoryProtection;
@@ -1079,14 +1216,31 @@ async function ensureMemoryProtection(create = false) {
   }
   return memoryProtection;
 }
-const memory = require('./scripts/memory-integration.cjs').createMemoryIntegration({
-  store:memoryStore,distribution:wslDistribution,engineRequest:memoryEngineRequest,
+const {createMemoryIntegration,canonicalProject} = require('./scripts/memory-integration.cjs');
+function isInternalMemorySession(session) {
+  const board=readAgentBoard();
+  return board?.architectSessionID===session.id || !!board?.agents?.some(agent=>!agent.imported && agent.sessionID===session.id) ||
+    /^\[Unattended docs\]/i.test(String(session.title||'')) || String(session.directory||'').endsWith('/unattended-documents/workspace');
+}
+async function resolveTaskReferenceSession(id,directory) {
+  const invalid = () => Object.assign(new Error('Select the exact ordinary conversation and working directory. No task references were enabled.'),{statusCode:409});
+  if (typeof id !== 'string' || !/^ses[A-Za-z0-9_-]{1,253}$/.test(id) || typeof directory !== 'string' || !canonicalProject(directory,wslDistribution)) throw invalid();
+  const reply=await memoryEngineRequest({method:'GET',url:'/session/'+encodeURIComponent(id)+'?'+new URLSearchParams({directory}),limit:512*1024});
+  const session=reply?.data;
+  if (reply?.status!==200 || !session || session.id!==id || session.directory!==directory || session.parentID!=null || isInternalMemorySession(session) || /^(?:Creator\s*[·:]|\[(?:Board|Board Architect|Unattended docs)\])/i.test(String(session.title||''))) throw invalid();
+  return session;
+}
+// Volatile selected text copies; no filesystem paths are opened or tool
+// approvals sent. The existing managed prompt route owns the single send.
+const taskReferenceScope = ownsInstanceLock ? require('./scripts/task-reference-scope.cjs').createTaskReferenceScope({resolveSession:resolveTaskReferenceSession}) : null;
+const memory = createMemoryIntegration({
+  store:memoryStore,distribution:wslDistribution,engineRequest:memoryEngineRequest,referenceScope:taskReferenceScope,
   localModel(model) {
     // Only the app-managed local Bonsai model is treated as verified local.
     if(model.providerID!=='bonsai' || model.modelID!=='ternary-bonsai-27b') return false;
     try {const config=JSON.parse(fs.readFileSync(openCodeConfigFile,'utf8').replace(/^\uFEFF/,''));return config.provider?.bonsai?.options?.baseURL===`http://${wslHostAddress}:${prismPort}/v1`;} catch {return false;}
   },
-  isInternalSession(session) { const board=readAgentBoard(); return board?.architectSessionID===session.id || !!board?.agents?.some(agent=>!agent.imported && agent.sessionID===session.id); }
+  isInternalSession: isInternalMemorySession
 });
 const memoryRoutes = new Set(['/workspace/memory/state','/workspace/memory/mutate','/workspace/memory/session','/workspace/memory/send','/workspace/memory/history']);
 function readMemoryJson(request, limit) {
@@ -1122,6 +1276,7 @@ async function handleMemory(request,response,pathname) {
     const body=await readMemoryJson(request,pathname==='/workspace/memory/send'?(remote?8*1024*1024:64*1024*1024):pathname==='/workspace/memory/mutate'?4*1024*1024:256*1024);
     if(!body || typeof body!=='object' || Array.isArray(body))return json(response,400,{error:'Invalid memory request.',notSent:true});
     if(pathname==='/workspace/memory/send'){
+      if (Object.hasOwn(body,'referenceScopeId') && (remote || request.headers['x-seneschal-phone-memory'] !== undefined || shuttingDown)) return json(response,403,{error:'Use preapproved task references from Seneschal on your PC.',notSent:true});
       let timer;
       const protectedStore=await Promise.race([ensureMemoryProtection(),new Promise(resolve=>{timer=setTimeout(()=>resolve(false),2000);})]);
       clearTimeout(timer);
@@ -1140,6 +1295,69 @@ async function handleMemory(request,response,pathname) {
 
 function handleWorkspaceEndpoint(request, response, pathname) {
   if (pathname.startsWith('/workspace/memory/') && memoryRoutes.has(pathname)) { void handleMemory(request,response,pathname); return true; }
+  if (pathname === '/workspace/task-reference-scope') {
+    // This local route cannot issue permission replies or access the host
+    // filesystem. The phone gateway does not authorize or forward it.
+    if (request.method !== 'POST') return json(response, 405, { error: 'Method not allowed.' });
+    try { localPreferenceBoundary(request, publicPort); if (request.headers['x-seneschal-phone-memory'] !== undefined) throw Error('PC-only'); }
+    catch { return json(response, 403, { error: 'Manage preapproved task references from Seneschal on this PC.' }); }
+    if (!taskReferenceScope || shuttingDown) return json(response, 503, { error: 'Preapproved task references are not available.' });
+    void readMemoryJson(request, 512 * 1024).then(body => taskReferenceScope.act(body)).then(
+      result => json(response, 200, result),
+      error => {
+        const status = [400, 403, 404, 409, 413, 429, 503].includes(error?.statusCode) ? error.statusCode : 503;
+        const detail = status === 413 ? 'Selected task reference copies are too large.' :
+          error?.statusCode === status && typeof error.message === 'string' && error.message.length <= 240 && !/[\x00-\x1f\x7f]/.test(error.message) ? error.message : 'Preapproved task references could not be updated.';
+        return json(response, status, { error: detail });
+      }
+    );
+    return true;
+  }
+  if (pathname === '/workspace/unattended-document') {
+    // The local workspace has already authenticated this caller. The private
+    // phone gateway cannot forward this route, and it has its own PC-only check.
+    if (request.method !== 'POST') return json(response, 405, { error: 'Method not allowed.' });
+    try { localPreferenceBoundary(request, publicPort); }
+    catch { return json(response, 403, { error: 'Manage unattended document tasks from Seneschal on this PC.' }); }
+    if (!unattendedDocuments || shuttingDown) return json(response, 503, { error: 'Unattended document tasks are unavailable for this installation.' });
+    void readMemoryJson(request, 512 * 1024).then(body => unattendedDocuments.act(body)).then(
+      result => json(response, 200, result),
+      error => {
+        const status = [400, 403, 404, 409, 413, 429, 503].includes(error?.statusCode) ? error.statusCode : 503;
+        // Only the controller's bounded, fixed validation details are exposed.
+        // An unknown transport or filesystem exception never reaches the UI.
+        const detail = status === 413 ? 'Document task request is too large.' :
+          error?.statusCode === status && typeof error.message === 'string' && error.message.length <= 240 && !/[\x00-\x1f\x7f]/.test(error.message) ? error.message : 'Unattended document task could not be completed.';
+        return json(response, status, { error: detail });
+      }
+    );
+    return true;
+  }
+  if (pathname === '/workspace/desktop-companion') {
+    // The existing authorized router also requires the exact PC origin. The
+    // private phone gateway does not authorize or forward this native action.
+    if (request.method !== 'POST') return json(response, 405, { error: 'Method not allowed.' });
+    try { localPreferenceBoundary(request, publicPort); }
+    catch { return json(response, 403, { error: 'Desktop companion controls are available on this PC only.' }); }
+    void readMemoryJson(request, 1024).then(body => desktopCompanion.act(body)).then(
+      result => json(response, 200, result),
+      error => json(response, error.statusCode || 503, { error: error.statusCode === 413 ? 'Desktop companion request is too large.' : error.statusCode ? error.message : 'Desktop companion is unavailable.' })
+    );
+    return true;
+  }
+  if (pathname === '/workspace/desktop-talk') {
+    // This authenticated PC-only bridge carries one expressly initiated voice
+    // turn to the existing tab. The paired phone cannot claim or publish it.
+    if (request.method !== 'POST') return json(response,405,{error:'Method not allowed.'});
+    try { localPreferenceBoundary(request,publicPort); if(request.headers['x-seneschal-phone-memory'] !== undefined) throw Error('PC-only'); }
+    catch { return json(response,403,{error:'Desktop Talk is available on this PC only.'}); }
+    if(shuttingDown) return json(response,503,{error:'Desktop Talk is unavailable.'});
+    void readMemoryJson(request,12*1024*1024).then(body=>desktopCompanion.talkAct(body)).then(
+      result=>json(response,200,result),
+      error=>json(response,[400,403,413,503].includes(error?.statusCode)?error.statusCode:503,{error:error?.statusCode===413?'Desktop Talk request is too large.':error?.statusCode===400?'Invalid desktop Talk request.':'Desktop Talk is unavailable.'})
+    );
+    return true;
+  }
   // Remains behind the existing authenticated workspace router. In addition,
   // require the same PC-local, same-origin JSON boundary as Activity settings.
   if (pathname === '/workspace/project-desk/agenttrail') {
@@ -1503,18 +1721,49 @@ function startClassicProxy() {
   listenWithRetry(classicProxy, classicPort, "Classic OpenCode");
 }
 
-function launchWorkspaceBrowser() {
-  const url = `http://${host}:${publicPort}/?access=${workspaceToken}`;
+function launchWorkspaceBrowser(intent = 'workspace', { companion = false } = {}) {
+  // Only fixed navigation destinations; the existing local authorization
+  // redirect preserves the fragment for the browser to consume. No native
+  // data is placed in the URL, nor is there any automatic decision or Talk.
+  const fragment = intent === 'voice' ? '#companion=voice' : intent === 'approvals' ? '#companion=approvals' : '';
+  if (!fragment && intent !== 'workspace') return Promise.resolve(false);
+  const url = `http://${host}:${publicPort}/?access=${workspaceToken}${fragment}`;
   const braveCandidates = [
     "C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe",
     "C:\\Program Files (x86)\\BraveSoftware\\Brave-Browser\\Application\\brave.exe",
     path.join(process.env.LOCALAPPDATA || "", "BraveSoftware", "Brave-Browser", "Application", "brave.exe")
   ];
   const brave = braveCandidates.find((candidate) => candidate && fs.existsSync(candidate));
-  const opener = brave
-    ? spawn(brave, [url], { detached: true, stdio: "ignore", windowsHide: true })
-    : spawn("cmd.exe", ["/d", "/s", "/c", "start", "", url], { detached: true, stdio: "ignore", windowsHide: true });
-  opener.unref();
+  return new Promise(resolve => {
+    let timer, settled = false;
+    const complete = dispatched => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (!dispatched) console.warn('Could not dispatch the Seneschal workspace launch.');
+      resolve(dispatched);
+    };
+    try {
+      // The mascot is deliberately nonactivating and the host runs in the
+      // background. For an explicit native-button click, request an ordinary
+      // visible browser window instead of reusing a possibly minimized one.
+      // Keep the normal launcher and default-browser fallback unchanged; the
+      // cmd console remains hidden, but its `start` opens the browser normally.
+      const opener = brave
+        ? spawn(brave, companion ? ['--new-window', url] : [url], { detached: true, stdio: "ignore", windowsHide: !companion })
+        : spawn("cmd.exe", ["/d", "/s", "/c", "start", "", url], { detached: true, stdio: "ignore", windowsHide: true });
+      opener.once('error', () => complete(false));
+      // A child spawn confirms only that the launch request was dispatched;
+      // it cannot establish that the workspace has focus or finished loading.
+      // For a companion request through the shell, also require `start` to
+      // report success; merely starting the intermediary cmd is not enough.
+      if (companion && !brave) opener.once('exit', code => complete(code === 0));
+      else opener.once('spawn', () => complete(true));
+      timer = setTimeout(() => complete(false), 3000);
+      timer.unref();
+      opener.unref();
+    } catch { complete(false); }
+  });
 }
 
 function openRunningWorkspace(attempt = 0) {
@@ -1552,7 +1801,10 @@ function shutdown(code = 0) {
   if (shuttingDown) return;
   shuttingDown = true;
   clearInterval(projectDeskUsageTimer);
+  taskReferenceScope?.dispose?.();
+  unattendedDocuments?.dispose();
   agenttrailMap.dispose();
+  desktopCompanion.dispose();
   phoneAccess.dispose();
   proxy?.close();
   classicProxy?.close();

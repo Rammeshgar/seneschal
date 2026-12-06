@@ -14,6 +14,7 @@ const qualificationFile = path.join(root, 'data', 'private-access-qualification.
 const qualifiedFiles = ['scripts/private-access-policy.cjs', 'scripts/private-access-gateway.cjs', 'scripts/private-access.cjs', 'scripts/phone-access-control.cjs', 'app/phone-access.js', 'app/phone-access.css', 'app/private-access.css', 'app/private-access.js', 'app/activity.js', 'app/app.js', 'app/index.html', 'server.js', 'tests/private-access.test.js', 'scripts/verify-private-access.ps1', 'scripts/moli-mcp.cjs', 'tests/moli.test.js'];
 qualifiedFiles.push('scripts/nvidia-speech.cjs', 'app/nvidia-speech.js', 'app/styles.css', 'tests/nvidia-speech.test.js');
 qualifiedFiles.push('app/ares.js', 'app/ares-scene.js', 'app/ares.css', 'app/assets/ares/ares.glb', 'app/assets/ares/three.module.js', 'app/assets/ares/GLTFLoader.js', 'app/assets/ares/BufferGeometryUtils.js', 'app/assets/ares/THREE-LICENSE.txt', 'tests/ares.test.js');
+qualifiedFiles.push('app/assets/ares/ares-atelier.glb');
 qualifiedFiles.push('app/questions.js', 'app/questions.css', 'tests/questions.test.js');
 qualifiedFiles.push('scripts/activity-server.js', 'tests/activity-startup.test.js');
 qualifiedFiles.push('scripts/backup-files.cjs', 'scripts/backup-worker.cjs', 'scripts/backup-manager.cjs', 'scripts/backup-opencode.ps1', 'tests/backups.test.js');
@@ -21,9 +22,18 @@ qualifiedFiles.push('app/wallpapers.js', 'app/wallpapers.css', 'app/wallpapers/l
 qualifiedFiles.push('tests/wallpapers-host-fixture.cjs', 'tests/original-motion-controls.test.js');
 qualifiedFiles.push('app/pairing.js');
 qualifiedFiles.push('app/workspace-controls.js','app/workspace-controls.css');
+qualifiedFiles.push('scripts/desktop-companion.cjs','scripts/desktop-companion.ps1','scripts/desktop-companion-assets/manifest.json','tests/desktop-companion.test.js','tests/header-desktop-companion.test.js');
+qualifiedFiles.push('tests/desktop-companion-shortcuts.test.js','tests/desktop-companion-shortcuts-ui.test.js');
+qualifiedFiles.push('tests/desktop-companion-launcher.test.js');
+qualifiedFiles.push('scripts/desktop-talk.cjs','scripts/desktop-companion-talk.cs','tests/desktop-talk-app.test.js','tests/desktop-talk.test.js');
+qualifiedFiles.push('tests/desktop-companion-talk-native.test.js');
+qualifiedFiles.push(...['idle','working','reading','researching','building','planning','using-tools','tool-finished','awaiting-approval','awaiting-answer','turn-ended','error','retrying','reconnecting','listening','speaking','preparing-voice','thinking','mic-muted'].map(name=>`scripts/desktop-companion-assets/${name}.png`));
 qualifiedFiles.push('app/workspace-layout.js', 'app/workspace-layout.css', 'app/guide.js', 'app/appearance.js', 'app/extensions-schema.js', 'app/creator.js', 'app/creator.css', 'scripts/extensions-manager.cjs', 'tests/extensions.test.js');
 qualifiedFiles.push('scripts/local-settings.cjs', 'scripts/opencode-location.cjs', 'scripts/project-desk-feed.cjs', 'scripts/project-desk-usage.cjs');
 qualifiedFiles.push('app/approval-review.js','app/approval-review.css','app/memory.js','app/memory.css','scripts/memory-store.cjs','scripts/memory-integration.cjs','tests/approval-review.test.js','tests/memory-store.test.js','tests/memory-integration.test.js');
+qualifiedFiles.push('tests/approval-policy-display.test.js');
+qualifiedFiles.push('scripts/unattended-documents.cjs','app/unattended-documents.js','app/unattended-documents.css','tests/unattended-documents.test.js','tests/unattended-route.test.js','tests/unattended-ui.test.js');
+qualifiedFiles.push('scripts/task-reference-scope.cjs','app/task-reference-scope.js','app/task-reference-scope.css','tests/task-reference-scope.test.js','tests/task-reference-route.test.js','tests/task-reference-ui.test.js');
 qualifiedFiles.push('scripts/qualification-tests.zip');
 const readJson = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 

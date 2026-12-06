@@ -139,7 +139,7 @@ test('Moli integration stays optional, qualified and separate from the Brave lau
   const verifier = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'verify-private-access.ps1'), 'utf8');
   const { qualifiedFiles } = require('../scripts/private-access.cjs');
   assert.match(server, /modelConfig = moliLaunchConfig\(modelConfig, runtime, moliExistingSettings\(\)\)/);
-  assert.match(server, /spawn\(brave, \[url\]/); assert.match(server, /"playwright_\*", "seneschal_moli_\*", "blender_\*"/);
+  assert.match(server, /spawn\(brave, companion \? \['--new-window', url\] : \[url\], \{ detached: true, stdio: "ignore", windowsHide: !companion \}\)/); assert.match(server, /"playwright_\*", "seneschal_moli_\*", "blender_\*"/);
   assert.match(app, /\^\(playwright_\|seneschal_moli_\)/);
   for (const name of ['scripts/moli-mcp.cjs', 'tests/moli.test.js']) { assert.ok(qualifiedFiles.includes(name)); assert.ok(verifier.includes(`'${name}'`)); }
   assert.ok(verifier.includes("'/code/tests/moli.test.js'"));

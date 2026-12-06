@@ -6,7 +6,7 @@ const { chromium } = require(process.argv[2]);
 const root = path.join(__dirname, '..'), read = name => fs.readFileSync(path.join(root, name), 'utf8');
 const app = read('app/app.js');
 const extract = (start, end) => { const first = app.indexOf(start), last = app.indexOf(end, first); assert.ok(first >= 0 && last > first); return app.slice(first, last); };
-const code = extract('  async function api(', '  async function workspace(') + extract('  function renderPermissions(', '  function renderAll(') + extract('  async function permissionRequest(', '  function renderAttachments(');
+const code = extract('  function isUnattendedSession(', '  function ordinarySessions(') + extract('  async function api(', '  async function workspace(') + extract('  function renderPermissions(', '  function renderAll(') + extract('  async function permissionRequest(', '  function renderAttachments(');
 const markup = read('app/index.html').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '').replace(/<link\b[^>]*>/gi, '');
 const output = path.join(root, '.test-temp/approval-replies'); fs.mkdirSync(output, { recursive: true });
 (async () => {

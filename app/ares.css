@@ -59,18 +59,50 @@
 .ares-companion.ares-maximized { position: relative; inset: auto !important; width: 100% !important; height: 100% !important; max-width: none; margin: 0; box-shadow: none; }
 .ares-maximized .ares-controls { display: flex; justify-content: center; flex-wrap: wrap; gap: 12px; padding: 8px; }
 .ares-maximized header { border-bottom: 1px solid var(--line); }
+.ares-maximized #aresMaximize { flex: none; padding: 0 12px; border: 1px solid var(--forest-deep); background: var(--recessed); color: var(--forest); font: 700 12px/1.3 var(--sans); }
+.ares-maximized:is([data-agent-state="awaiting-approval"],[data-agent-state="awaiting-answer"]) #aresMaximize { border-color: var(--ochre); color: var(--ochre); }
+/* A wide but shallow history still has room beside the messages. Keep the
+   character legible by putting the controls beside it, not under it. */
+.ares-companion.ares-short-lane:not([hidden]) { display: grid; grid-template-columns: minmax(0,1fr) 142px; grid-template-rows: auto minmax(0,1fr) auto; grid-template-areas: "header header" "canvas controls" "status status"; }
+.ares-short-lane > header { grid-area: header; }
+.ares-short-lane > .ares-canvas { grid-area: canvas; height: 100%; }
+.ares-short-lane > .ares-status { grid-area: status; }
+.ares-short-lane > .ares-controls { grid-area: controls; grid-template-columns: repeat(3,44px); grid-template-rows: repeat(2,44px); align-content: center; justify-content: center; gap: 2px; padding: 0; border-top: 0; border-inline-start: 1px solid var(--line); }
+.ares-short-lane .ares-layout-button { grid-column: span 2; }
+.ares-short-lane .ares-audio-controls { grid-column: span 2; }
 .ares-voice-feedback { flex: none; margin: 0; padding: 6px 16px; text-align: center; color: var(--muted); font: 500 12px/1.45 var(--sans); }
 .ares-layout-popup { box-sizing: border-box; width: 260px; max-width: calc(100vw - 24px); max-height: calc(100dvh - 24px); overflow-y: auto; padding: 12px; color: var(--ink); background: var(--raised); border: 1px solid var(--line-strong); border-radius: 12px; box-shadow: var(--shadow-soft); font: 600 12px/1.4 var(--sans); }
 .ares-layout-popup p { margin: 0 0 8px; }
 .ares-layout-arrows, .ares-layout-sizes { display: flex; justify-content: space-between; gap: 6px; margin-bottom: 8px; }
 .ares-layout-popup .ares-layout-sizes button, .ares-layout-popup .ares-reset { flex: 1; min-height: 44px; padding: 8px; border: 1px solid var(--line-strong); font: 600 12px/1.4 var(--sans); }
 .ares-layout-popup .ares-reset { width: 100%; color: var(--forest); }
+.ares-performance-style { display:grid; gap:6px; margin:12px 0; padding-block:10px; border-block:1px solid var(--line); }
+.ares-performance-style label { color:var(--ink); font-weight:700; }
+.ares-performance-style select { width:100%; min-height:44px; padding:6px 9px; color:var(--ink); background:var(--recessed); border:1px solid var(--line-strong); border-radius:7px; font:600 12px/1.35 var(--sans); }
+.ares-performance-style select:focus-visible { outline:2px solid var(--forest); outline-offset:2px; }
+.ares-performance-style #aresPerformanceHelp { margin:0; color:var(--muted); font-weight:500; line-height:1.55; }
 .ares-layout-popup #aresCameraHelp { margin-top: 12px; color: var(--muted); font-weight: 500; }
 .ares-canvas { flex: 1; min-height: 0; width: 100%; position: relative; cursor: grab; touch-action: none; background: radial-gradient(ellipse at 50% 60%, color-mix(in srgb, var(--forest) 11%, var(--raised)), var(--raised) 75%); }
 .ares-canvas:active { cursor: grabbing; }
 .ares-canvas:focus-visible { outline: 2px solid var(--forest); outline-offset: -3px; }
 .ares-canvas canvas { width: 100%; height: 100%; display: block; }
 .ares-status { flex: none; margin: 0; min-height: 24px; padding: 3px 10px 7px; color: var(--muted); text-align: center; font: 600 11px/1.35 var(--sans); overflow-wrap: anywhere; }
+/* A fixed status signal, not a second animated user interface. Keep the
+   actual state readable even if motion is paused or the character is folded. */
+.ares-companion, .ares-toggle { --companion-signal: var(--muted); }
+:is(.ares-companion,.ares-toggle):is([data-agent-state="working"],[data-agent-state="reading"],[data-agent-state="researching"],[data-agent-state="building"],[data-agent-state="planning"],[data-agent-state="using-tools"],[data-agent-state="tool-finished"],[data-agent-state="retrying"],[data-agent-state="thinking"],[data-agent-state="listening"],[data-agent-state="speaking"],[data-agent-state="transcribing"],[data-agent-state="preparing-voice"]) { --companion-signal: var(--forest); }
+:is(.ares-companion,.ares-toggle):is([data-agent-state="awaiting-approval"],[data-agent-state="awaiting-answer"],[data-agent-state="reconnecting"]) { --companion-signal: var(--ochre); }
+:is(.ares-companion,.ares-toggle):is([data-agent-state="error"],[data-agent-state="mic-muted"]) { --companion-signal: var(--danger); }
+.ares-companion[data-agent-state="turn-ended"], .ares-toggle[data-agent-state="turn-ended"] { --companion-signal: var(--forest); }
+.ares-companion .ares-status { color: color-mix(in srgb, var(--companion-signal) 70%, var(--ink)); }
+.ares-status::before, .ares-compact-status::before { content:''; display:inline-block; width:6px; height:6px; vertical-align:1px; border-radius:50%; margin-inline-end:6px; background:var(--companion-signal); }
+.ares-toggle:is([data-agent-state="awaiting-approval"],[data-agent-state="awaiting-answer"],[data-agent-state="reconnecting"],[data-agent-state="error"]) { border-color: var(--companion-signal); }
+.ares-companion .ares-compact-status { display:none; }
+.ares-companion:is(.ares-minimized,.ares-compact:not(.ares-compact-preview)) .ares-drag { overflow:hidden; min-width:0; }
+.ares-companion:is(.ares-minimized,.ares-compact:not(.ares-compact-preview)) .ares-compact-status { display:block; min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font:600 10px/1.4 var(--sans); color:color-mix(in srgb, var(--companion-signal) 70%, var(--ink)); margin-top:3px; }
+/* The compact visual badge and the existing live status announce the same
+   text. Keep only the latter in the accessibility tree when folded. */
+.ares-companion:is(.ares-minimized,.ares-compact:not(.ares-compact-preview)) > .ares-status { display:block!important; position:absolute; width:1px; height:1px; min-height:0; padding:0; margin:-1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
 @media (max-width: 600px) { .ares-toggle { min-width: 48px; } .ares-companion { border-radius: 11px; } }
 /* At keyboard-height viewports, allow the whole Context panel to scroll rather
    than reserving all available space for the companion and expanded pulse. */
@@ -89,9 +121,29 @@
 
 .ares-companion .ares-compact-layout {display:none;}.ares-companion.ares-compact .ares-compact-layout,.ares-companion.ares-minimized .ares-compact-layout {display:block;flex:none;}
 
+.ares-companion .ares-desktop-presence { position:relative; flex:none; display:inline-flex; align-items:center; justify-content:center; gap:5px; padding-inline:8px; border:1px solid var(--line); background:var(--recessed); color:var(--muted); min-height:36px; font:650 11px/1.1 var(--sans); }
+.ares-desktop-presence svg { width:17px; height:17px; flex:none; fill:none; stroke:currentColor; stroke-width:1.55; stroke-linecap:round; stroke-linejoin:round; }
+.ares-companion .ares-desktop-presence[aria-pressed="true"], #aresDesktopPresenceMenu[aria-pressed="true"] { border-color:var(--forest); background:color-mix(in srgb,var(--forest) 15%,var(--raised)); color:var(--forest); }
+.ares-desktop-presence :is([data-desktop-on-mark],[data-desktop-alert-mark]) { display:none; }
+.ares-desktop-presence:is([data-desktop-state="visible"],[data-desktop-state="hidden"]) [data-desktop-on-mark] { display:inline; }
+.ares-desktop-presence:is([data-desktop-state="unknown"],[data-desktop-state="unavailable"]) [data-desktop-alert-mark] { display:inline; }
+.ares-companion .ares-desktop-presence[data-connection="unknown"] { color:var(--ochre); border-color:var(--ochre); }
+.ares-companion .ares-desktop-presence:is([data-desktop-state="unknown"],[data-desktop-state="unavailable"]), #aresDesktopPresenceMenu:is([data-desktop-state="unknown"],[data-desktop-state="unavailable"]) { color:var(--ochre); border-color:var(--ochre); background:var(--recessed); }
+.ares-companion .ares-desktop-presence:disabled { opacity:.62; cursor:default; }
+.ares-companion #aresDesktopPresenceHint { margin:8px 0 0; color:var(--muted); font-weight:500; line-height:1.55; }
+@container (max-width: 380px) { .ares-desktop-presence [data-desktop-label] { display:none; } .ares-companion .ares-desktop-presence { padding-inline:4px; } }
+@container (max-width: 280px) { .ares-companion header:has(.ares-desktop-presence:not([hidden])) { gap:2px; padding-inline:4px; } .ares-companion header:has(.ares-desktop-presence:not([hidden])) > button:not(.ares-drag) { min-width:32px; } .ares-companion header:has(.ares-desktop-presence:not([hidden])) > .ares-drag { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } }
+
 .ares-companion.ares-docked header {padding-inline:2px;gap:0;}
 
-.ares-companion.ares-compact-preview {height:200px!important;}.ares-companion.ares-compact-preview>.ares-canvas {display:block!important;min-height:80px;}.ares-companion.ares-compact-preview>.ares-status {display:block!important;}
+.ares-companion.ares-compact-preview {height:var(--ares-preview-height,200px)!important;}.ares-companion.ares-compact-preview>.ares-canvas {display:block!important;min-height:80px;}.ares-companion.ares-compact-preview>.ares-status {display:block!important;}
+
+/* The folded mascot is just a status/control strip on constrained screens.
+   Keep the already scrollable decision lane modest, leaving a useful portion
+   of the latest response above it instead of squeezing all chat out of view. */
+@media (max-width: 680px) {
+  .conversation-content:has(> .ares-compact-slot > .ares-companion.ares-compact:not([hidden])) > .conversation-bottom .conversation-notices { max-height: min(27dvh, 224px); }
+}
 
 /* A short phone drawer must scroll as one surface; a fixed footer must not
    squeeze the mascot or settings into a zero-height inner scroll region. */

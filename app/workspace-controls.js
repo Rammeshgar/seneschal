@@ -88,6 +88,164 @@
     for(const [id,kind]of [['workspaceCreator','creator'],['workspaceManageAccess','access'],['workspaceQuickGuide','guide'],['homeCreator','creator'],['homeManageAccess','access']])$(id)?.addEventListener('click',event=>action(kind,event.currentTarget));
     root.addEventListener('resize',()=>{if(panel.matches(':popover-open'))panel.hidePopover();});
   }
+  const isPersian=()=>doc.documentElement.lang==='fa';
+  const localized=(english,persian)=>isPersian()?persian:english;
+  function initSessionHeader(){
+    const header=$('sessionHeader'),button=$('sessionHeaderToggle'),details=$('sessionHeaderDetails');
+    if(!header||!button||!details)return;
+    const storageKey='seneschal-chat-header-collapsed.v1';let collapsed=false;
+    try{collapsed=root.localStorage.getItem(storageKey)==='1';}catch{}
+    function render(){
+      header.classList.toggle('is-compact',collapsed);details.hidden=collapsed;
+      button.setAttribute('aria-expanded',String(!collapsed));
+      const label=collapsed?localized('Restore chat header','باز کردن سربرگ گفتگو'):localized('Minimize chat header','جمع کردن سربرگ گفتگو');
+      button.setAttribute('aria-label',label);
+      button.title=collapsed?localized('Restore the chat header and conversation actions.','سربرگ گفتگو و دکمه‌های گفتگو را باز کنید.'):localized('Minimize chat header; keep the conversation title, status and Stop control visible.','سربرگ گفتگو را جمع کنید؛ نام گفتگو، وضعیت و دکمهٔ توقف نمایان می‌مانند.');
+    }
+    button.addEventListener('click',()=>{collapsed=!collapsed;render();try{root.localStorage.setItem(storageKey,collapsed?'1':'0');}catch{}changed();});
+    root.addEventListener('seneschal:languagechange',render);render();
+  }
+  // This is a separate, user-enabled Windows window. Only recognized status,
+  // motion preference, language and this page's transient focus are sent to
+  // the existing PC-local host. Focus is not the same as the saved opt-in.
+  function initDesktopCompanion(){
+    const button=$('aresDesktopPresence'),menu=$('aresDesktopPresenceMenu'),hint=$('aresDesktopPresenceHint');
+    if(!button||!menu||!hint)return;
+    const local=root.location.protocol==='http:'&&root.location.hostname==='127.0.0.1'&&!doc.body.classList.contains('remote-client');
+    if(!local)return;
+    const controls=[button,menu], valid=new Set(['idle','working','reading','researching','building','planning','using-tools','tool-finished','awaiting-approval','awaiting-answer','turn-ended','error','retrying','reconnecting','listening','speaking','preparing-voice','transcribing','ready','mic-muted','thinking']);
+    const reduced=root.matchMedia('(prefers-reduced-motion: reduce)');
+    // A random page-lifetime identifier distinguishes overlapping local tabs;
+    // it is not a user identifier and is never persisted. Focus versions make
+    // an unloading page's final false update win over reordered requests.
+    let clientId;
+    try { clientId=root.crypto.randomUUID().replace(/-/g,''); }
+    catch { clientId=Array.from({length:32},()=>Math.floor(Math.random()*16).toString(16)).join(''); }
+    let focusVersion=0,departing=false,resumeAttempted=false,confirmationTimer=null,lastReportedFocus=null;
+    let supported=null,enabled=false,active=false,restorePending=false,visible=null,busy=false,pending=false,message='',reachable=true,operation='';
+    for(const control of controls)control.hidden=false;
+    hint.hidden=false;
+    const descriptions={
+      ready:()=>localized('Desktop companion is off. Enable it to show the animated mascot when you minimize or switch away from Seneschal. It hides while you use the workspace.','همراه رومیزی خاموش است. آن را روشن کنید تا هنگام کوچک کردن سنشال یا رفتن به برنامه‌ای دیگر نمایان شود. هنگام استفاده از سنشال پنهان می‌ماند.'),
+      visible:()=>localized('Desktop companion is on and its Windows window is visible. It hides while you use Seneschal. Click again to turn it off.','همراه رومیزی روشن و پنجرهٔ ویندوز آن نمایان است. هنگام استفاده از سنشال پنهان می‌شود. برای خاموش کردن دوباره کلیک کنید.'),
+      hidden:()=>localized('Desktop companion is on but its Windows window is hidden. It appears when you minimize or switch away from Seneschal. Click again to turn it off.','همراه رومیزی روشن است اما پنجرهٔ ویندوز آن پنهان است. هنگام کوچک کردن سنشال یا رفتن به برنامه‌ای دیگر نمایان می‌شود. برای خاموش کردن دوباره کلیک کنید.'),
+      uncertain:()=>localized('Desktop companion is on. Its Windows window visibility has not been confirmed yet. Click again to turn it off.','همراه رومیزی روشن است. نمایان بودن پنجرهٔ ویندوز هنوز تأیید نشده است. برای خاموش کردن دوباره کلیک کنید.'),
+      unavailable:()=>localized('Desktop companion is enabled, but its Windows window is not running. Turn it off and on to retry.','همراه رومیزی فعال است، اما پنجرهٔ ویندوز آن در حال اجرا نیست. برای تلاش دوباره آن را خاموش و روشن کنید.'),
+      unsupported:()=>localized('The native desktop companion is not available on this PC.','همراه رومیزی بومی در این رایانه در دسترس نیست.'),
+      checking:()=>localized('Checking desktop companion availability…','در حال بررسی دسترسی به همراه رومیزی…'),
+      opening:()=>localized('Opening the Windows desktop mascot. This may take a few seconds.','در حال باز کردن همراه رومیزی ویندوز؛ ممکن است چند ثانیه طول بکشد.'),
+      restoring:()=>localized('Restoring your enabled desktop companion after Seneschal restarted…','در حال بازیابی همراه رومیزی فعال پس از راه‌اندازی دوبارهٔ سنشال…'),
+      closing:()=>localized('Closing the desktop companion…','در حال بستن همراه رومیزی…'),
+      failure:()=>localized('Could not confirm the desktop companion. Click again to retry.','وضعیت همراه رومیزی تأیید نشد. برای تلاش دوباره کلیک کنید.'),
+      startFailed:()=>enabled?descriptions.unavailable():localized('The Windows mascot did not open. Click again to retry.','همراه ویندوز باز نشد. برای تلاش دوباره کلیک کنید.'),
+      stopFailed:()=>localized('Could not close the desktop companion. Use its Close button or try again.','همراه رومیزی بسته نشد. از دکمهٔ بستن خود همراه استفاده کنید یا دوباره تلاش کنید.'),
+      stopped:()=>localized('Desktop companion is off. You can turn it on again here.','همراه رومیزی خاموش است. می‌توانید دوباره از همین‌جا آن را روشن کنید.')
+    };
+    function displayState(){
+      if(!reachable)return 'unknown';
+      if(supported===null||operation==='start'||operation==='resume'||operation==='stop'||(restorePending&&!resumeAttempted))return 'pending';
+      if(!supported)return 'unavailable';
+      if(!enabled)return 'off';
+      if(!active)return 'unavailable';
+      return visible===true?'visible':visible===false?'hidden':'unknown';
+    }
+    function getDescription(){return (descriptions[operation==='start'?'opening':operation==='resume'?'restoring':operation==='stop'?'closing':message]||descriptions[!reachable?'failure':supported===null?'checking':!supported?'unsupported':restorePending&&!resumeAttempted?'restoring':!enabled?'ready':!active?'unavailable':visible===true?'visible':visible===false?'hidden':'uncertain'])();}
+    function render(){
+      const action=enabled?localized('Turn off desktop companion','خاموش کردن همراه رومیزی'):localized('Turn on desktop companion','روشن کردن همراه رومیزی');
+      const detail=getDescription(),status=displayState();
+      const label=button.querySelector('[data-desktop-label]');if(label)label.textContent=status==='pending'?localized('Desktop…','رومیزی…'):status==='unknown'?localized('Desktop status','وضعیت رومیزی'):status==='unavailable'?localized('Desktop issue','وضعیت رومیزی'):enabled?localized('Desktop on','رومیزی روشن'):localized('Desktop off','رومیزی خاموش');
+      button.setAttribute('aria-label',localized('Desktop companion','همراه رومیزی'));
+      menu.textContent=action;
+      for(const control of controls){
+        control.disabled=busy||(supported===false&&!enabled);
+        control.setAttribute('aria-pressed',String(enabled));
+        control.setAttribute('aria-busy',String(operation==='start'||operation==='resume'||operation==='stop'));
+        control.dataset.desktopState=status;
+        control.title=detail;
+        if(!reachable)control.dataset.connection='unknown';else delete control.dataset.connection;
+      }
+      // Do not announce every heartbeat when nothing changed.
+      if(hint.textContent!==detail)hint.textContent=detail;
+    }
+    function toast(){
+      const region=$('toastRegion');if(!region)return;
+      const item=doc.createElement('div');item.className='toast'+(!reachable||['startFailed','stopFailed'].includes(message)?' warn':'');item.textContent=getDescription();
+      region.append(item);root.setTimeout(()=>item.remove(),5500);
+    }
+    function snapshot(value,focused=!departing&&!doc.hidden&&doc.hasFocus()){
+      const current=value||root.SeneschalAres?.statusSnapshot?.();
+      const choice=root.SeneschalAres?.motionStyle?.();
+      const style=['expressive','professional','minimal'].includes(choice)?choice:'expressive';
+      return {state:valid.has(current?.state)?current.state:'reconnecting',motion:style!=='minimal'&&!reduced.matches&&$('aresMotion')?.getAttribute('aria-pressed')!=='true',language:isPersian()?'fa':'en',style,workspaceFocused:Boolean(focused),clientId,focusVersion:++focusVersion};
+    }
+    function clearVisibilityCheck(){if(confirmationTimer!==null){root.clearTimeout(confirmationTimer);confirmationTimer=null;}}
+    function checkVisibilityOnce(){
+      if(departing)return;
+      clearVisibilityCheck();
+      // The Windows helper applies focus on its own short poll. One delayed
+      // read confirms the new visibility without waiting for the heartbeat.
+      confirmationTimer=root.setTimeout(()=>{confirmationTimer=null;if(!departing&&active)void perform('status');},1000);
+    }
+    async function perform(action, value, announce=false){
+      if(departing)return;
+      if(busy){pending=true;return;}
+      busy=true;operation=action;render();
+      try{
+        const body={action};
+        if(action==='start'||action==='update'||action==='resume')Object.assign(body,snapshot(value));
+        const response=await root.fetch('/workspace/desktop-companion',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(45000)});
+        if(!response.ok)throw Error('Desktop companion unavailable');
+        const result=await response.json();
+        if(typeof result?.supported!=='boolean'||typeof result?.active!=='boolean'||typeof result?.enabled!=='boolean'||typeof result?.restorePending!=='boolean'||!(result.visible===null||typeof result.visible==='boolean'))throw Error('Invalid desktop companion status');
+        supported=result.supported;active=result.active;enabled=result.enabled;restorePending=result.restorePending;visible=result.visible;reachable=true;
+        if(typeof body.workspaceFocused==='boolean'){
+          const changedFocus=lastReportedFocus!==body.workspaceFocused;lastReportedFocus=body.workspaceFocused;
+          if(active&&(changedFocus||action==='start'||action==='resume'))checkVisibilityOnce();
+        }
+        if(!active)clearVisibilityCheck();
+        if(!enabled)lastReportedFocus=null;
+        if(!restorePending)resumeAttempted=false;
+        message=(action==='start'||action==='resume')&&!active?'startFailed':action==='stop'&&enabled?'stopFailed':action==='stop'?'stopped':'';
+      }catch{reachable=false;message=action==='start'||action==='resume'?'startFailed':action==='stop'?'stopFailed':'failure';}
+      finally{
+        busy=false;operation='';render();
+        if(announce)toast();
+        if(!departing&&reachable&&supported&&enabled&&restorePending&&!active&&!resumeAttempted){
+          resumeAttempted=true;pending=false;void perform('resume');
+        }else if(pending){pending=false;if(!departing&&(enabled||active))void perform('update');}
+      }
+    }
+    async function toggle(){
+      if(busy||(supported===false&&!enabled))return;
+      if(!reachable||supported===null){await perform('status');if(!reachable||(supported!==true&&!enabled)||busy)return;}
+      const action=enabled?'stop':'start';message='';await perform(action,undefined,true);
+    }
+    const heartbeat=()=>void perform(enabled||active?'update':'status');
+    const statusChanged=event=>{if(enabled||active||busy)void perform('update',event.detail);};
+    for(const control of controls)control.addEventListener('click',()=>void toggle());
+    root.addEventListener('seneschal:companion-status',statusChanged);
+    root.addEventListener('seneschal:languagechange',()=>{render();if(enabled||active)heartbeat();});
+    root.addEventListener('seneschal:companion-motion',()=>{if(enabled||active)heartbeat();});
+    root.addEventListener('focus',heartbeat);
+    root.addEventListener('blur',heartbeat);
+    doc.addEventListener('visibilitychange',heartbeat);
+    root.addEventListener('pagehide',()=>{
+      departing=true;pending=false;clearVisibilityCheck();
+      if(!enabled&&!active&&operation!=='start'&&operation!=='resume')return;
+      // Keepalive releases the page's transient focus even when it closes mid-
+      // request. This is still only an update, never opt-in or activation.
+      void root.fetch('/workspace/desktop-companion',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'update',...snapshot(undefined,false)}),keepalive:true}).catch(()=>{});
+    });
+    root.addEventListener('pageshow',()=>{if(departing){departing=false;heartbeat();}});
+    reduced.addEventListener('change',()=>{if(enabled||active)heartbeat();});
+    const motion=$('aresMotion');
+    if(motion)new root.MutationObserver(()=>{if(enabled||active)heartbeat();}).observe(motion,{attributes:true,attributeFilter:['aria-pressed']});
+    root.setInterval(heartbeat,25000);
+    // Reattach to a running companion and report this page's focus immediately.
+    // Only the host's confirmed prior opt-in may authorize a one-shot resume.
+    // Native Close or a current startup failure never requests it again.
+    render();void perform('status').then(()=>{if(!busy&&active)heartbeat();});
+  }
   // Only ordinary panels opt in to backdrop dismissal. Critical decisions
   // never use this path, and normal panels use their existing Close/Cancel
   // action so dirty-state checks, return navigation and focus are preserved.
@@ -134,7 +292,7 @@
     },true);
   }
   function init(){
-    if(!$('panelSizesDialog'))return;initSizing();initMotion();initQuickMenu();bindDialogDismissal();
+    if(!$('panelSizesDialog'))return;initSizing();initMotion();initQuickMenu();initSessionHeader();initDesktopCompanion();bindDialogDismissal();
   }
   root.SeneschalWorkspaceControls={reveal,resetSizes:()=>reset(),sizes:()=>({left:value('left'),right:value('right')})};
   if(doc.readyState==='loading')doc.addEventListener('DOMContentLoaded',init,{once:true});else init();

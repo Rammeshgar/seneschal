@@ -5,7 +5,7 @@ const { chromium } = require(process.argv[2]);
 const root = path.join(__dirname, '..'), read = name => fs.readFileSync(path.join(root, name), 'utf8');
 const app = read('app/app.js');
 const extract = (start, end) => { const a = app.indexOf(start), b = app.indexOf(end, a); assert.ok(a >= 0 && b > a); return app.slice(a, b); };
-const owners = extract('  function syncPanelState()', '  const motionPresets =')
+const owners = extract('  function isUnattendedSession(', '  function ordinarySessions(') + extract('  function syncPanelState()', '  const motionPresets =')
   + extract('  function renderPermissions()', '  function renderAll()')
   + extract('  function updateFollowState()', '  function syncMessageMaximizeControl(')
   + extract('  function messagePreview(', '  function updateFollowState()')

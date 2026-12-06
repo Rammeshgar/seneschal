@@ -312,7 +312,7 @@ test('completed Bash collapses on desktop and phone without changing other deskt
 
 function approvalReplyFixture(handler = async () => null) {
   const source = fs.readFileSync(path.join(__dirname, '../app/app.js'), 'utf8');
-  const code = source.slice(source.indexOf('  async function permissionRequest('), source.indexOf('  function renderAttachments('));
+  const code = source.slice(source.indexOf('  function isUnattendedSession('), source.indexOf('  function ordinarySessions(')) + source.slice(source.indexOf('  async function permissionRequest('), source.indexOf('  function renderAttachments('));
   const merge = source.slice(source.indexOf('  function mergePermissionSnapshot('), source.indexOf('  function toggleSessionPin('));
   assert.ok(code.includes('async function replyPermission('));
   const permission = { id: 'per_fixture', sessionID: 'ses_fixture' };
@@ -325,6 +325,16 @@ function approvalReplyFixture(handler = async () => null) {
   vm.createContext(context); vm.runInContext(code + merge, context, { timeout: 100 });
   return { context, permission, state, requests, notices };
 }
+
+test('separate document-task sessions never enter the ordinary approval reply path', async () => {
+  const f = approvalReplyFixture();
+  f.state.sessions[0].title = '[Unattended docs] doc_0123456789abcdef0123456789abcdef';
+  f.state.sessions[0].directory = '/fixture/data/unattended-documents/workspace';
+  await f.context.replyPermission(f.permission, 'once');
+  await f.context.replyPermission(f.permission, 'always');
+  assert.equal(f.requests.length, 0);
+  assert.equal(f.context.mergePermissionSnapshot([f.permission]).length, 0);
+});
 
 test('approval decisions are explicit, single-flight and scoped to the permission project', async () => {
   for (const reply of ['once', 'always', 'reject']) {
@@ -457,7 +467,7 @@ test('API failures retain the HTTP status and forward cancellation without retri
 
 function workspaceRefreshFixture() {
   const source = fs.readFileSync(path.join(__dirname, '../app/app.js'), 'utf8');
-  const implementation = source.slice(source.indexOf('  function setWorkspaceRefreshState('), source.indexOf('  function bindEvents()'));
+  const implementation = source.slice(source.indexOf('  function isUnattendedSession('), source.indexOf('  function ordinarySessions(')) + source.slice(source.indexOf('  function setWorkspaceRefreshState('), source.indexOf('  function bindEvents()'));
   assert.ok(implementation.includes('async function refreshAll('));
   const nodes = new Map(['#refreshButton', '#workspaceRefreshButton', '#workspaceRefreshButton span', '#workspaceRefreshStatus'].map(selector => [selector, {
     disabled: false, attributes: {}, textContent: '', setAttribute(key, value) { this.attributes[key] = value; }
@@ -469,6 +479,8 @@ function workspaceRefreshFixture() {
   const session = { id: 'session-existing', directory: '/fixture' };
   const context = {
     state, $: selector => nodes.get(selector), els: { version: {} },
+    location: { protocol: 'http:', hostname: '127.0.0.1', hash: '' },
+    document: { body: { classList: { contains: () => false } } },
     api: async (route, options) => { requests.push({ route, options }); await gate; return route === '/session' ? [session] : route === '/global/health' ? { healthy: true, version: 'fixture' } : {}; },
     workspace: async route => { requests.push({ route }); await gate; return {}; },
     normalizeSession: value => value, directories: () => ['/fixture'], sessionProject: value => value.directory,
@@ -1414,10 +1426,13 @@ test('phone controls exit remotely; the local synthetic dialog starts only on cl
 
 
 test('workspace interaction assets are exact read-only phone routes', () => {
-  for(const file of ['workspace-controls.js','workspace-controls.css']) {
+  for(const file of ['workspace-controls.js','workspace-controls.css','unattended-documents.js','unattended-documents.css','task-reference-scope.js','task-reference-scope.css']) {
     assert.equal(allowedRoute('GET','/workspace/'+file),true);
     assert.equal(allowedRoute('POST','/workspace/'+file),false);
     assert.equal(allowedRoute('GET','/workspace/'+file+'.backup'),false);
+  }
+  for(const route of ['/workspace/unattended-document','/workspace/task-reference-scope']) {
+    for(const method of ['GET','POST','PATCH','DELETE']) assert.equal(allowedRoute(method,route),false);
   }
 });
 

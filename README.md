@@ -8,7 +8,7 @@ Seneschal gives OpenCode a personal workspace on Windows and WSL: per-session mo
 
 This is a public beta. It is useful today, but it is not a replacement for understanding which model provider you are using or what an approved tool action can change.
 
-**New here? Start with the [user guide](docs/USER-GUIDE.md).** It covers permissions, memory, voice, the companion, Activity, phone access and everyday workflows. Download the Windows/WSL installer from the [releases page](https://github.com/Rammeshgar/seneschal/releases). This source is Beta 29.
+**New here? Start with the [user guide](docs/USER-GUIDE.md).** It covers permissions, memory, voice, the companion, Activity, phone access and everyday workflows. Download the Windows/WSL installer from the [releases page](https://github.com/Rammeshgar/seneschal/releases). This source is Beta 30.
 
 ## What it is
 
@@ -30,8 +30,9 @@ The optional [live Agenttrail Map](docs/agenttrail-map.md) visualizes observed s
 
 - **Creator** adds configurable panels and workspace pages from templates or model-generated descriptions. Preview and review the result before installing it, or use Design workspace to customize layout. See [Creator and appearance](docs/CREATOR-AND-APPEARANCE.md).
 
-- Browser speech and optional **NVIDIA cloud voice** are separate from the selected chat model. Cloud speech requires explicit consent and supported provider access; trial limits and provider processing still apply. Mic and speaker have separate mute controls.
-- The bundled **Seneschal 3D companion** follows listening, thinking and speaking. Move/resize it, dock it, rotate the camera, minimize it or open the full-screen companion view. Assets and Three.js modules are local.
+- Browser speech and optional **NVIDIA cloud voice** are separate from the selected chat model. The independent speaker can also read new typed replies aloud. Cloud speech requires explicit consent and supported provider access; trial limits and provider processing still apply. Mic and speaker have separate mute controls.
+- The bundled **Seneschal 3D companion** performs distinct reading, planning, working, speaking and attention animations. Move/resize it, dock it, rotate the camera, minimize it or open the full-screen companion view. Assets and Three.js modules are local.
+- The optional native **Windows desktop companion** stays above ordinary windows when Seneschal is not focused. Move it from the character area, resize it from its edges, review pending approvals, or click Talk to speak in the selected conversation and hear the reply without opening a new browser window.
 - **Wallpapers** includes nine animated scenes plus still/geometric options, full-scene interaction controls and reduced-motion support. No model or audio call is needed for the art.
 - English and **فارسی** include translated help and right-to-left panels, while drafts, chat content and technical paths retain their original values. Hover over a control, focus it with the keyboard, or hold it on a touch screen for a short explanation.
 - Compact sidebar shortcuts, collapsible prompt options and completed tool results keep the workspace usable on small screens. Motion feedback preserves document flow and respects reduced-motion settings.
@@ -60,7 +61,7 @@ Beta 20's Night Studio workspace shows the compact sidebars, prompt controls and
 
 The source build includes the revised Blender model. Fitted ceramic panels close around the chest badge, the arms articulate in fixed shoulder sockets, and the rear shell includes a flush service panel. The teal ring lights the hover base.
 
-The revised model was checked across 78 sampled poses in six animation states. Browser checks covered camera rotation and level-driven mouth animation at sidebar size. The self-contained [GLB used by the app](app/assets/ares/ares.glb) is available in this repository.
+The original model was checked across 78 sampled poses in six animation states. Beta 30 extends it with Blender-authored performances, monitor graphics, a book, keyboard, planning board and review tablet. Browser checks cover camera rotation and level-driven mouth animation at sidebar size. The self-contained [Atelier GLB used by the app](app/assets/ares/ares-atelier.glb) is available in this repository.
 
 ### Session organization and readability
 

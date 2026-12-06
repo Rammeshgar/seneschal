@@ -28,7 +28,7 @@ test('destructive help distinguishes source deletion from local display removal'
 test('voice help follows the mute state and does not promise to take back transmitted audio', () => {
   assert.match(help.describe(control('', ['[data-voice-mute="mic"]'], { 'aria-pressed': 'false' })), /already sent cannot be taken back/);
   assert.match(help.describe(control('', ['[data-voice-mute="mic"]'], { 'aria-pressed': 'true' })), /automatically send/);
-  assert.match(help.describe(control('', ['[data-voice-mute="speaker"]'], { 'aria-pressed': 'true' })), /not be replayed/);
+  assert.match(help.describe(control('', ['[data-voice-mute="speaker"]'], { 'aria-pressed': 'true' })), /(?:not be|never) replayed/);
   assert.match(help.describe(control('voiceMenuButton')), /does not start recording/);
 });
 test('help never inspects a typed password or draft value', () => {

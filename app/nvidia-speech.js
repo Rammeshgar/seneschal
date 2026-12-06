@@ -2,9 +2,12 @@
   'use strict';
   const CONSENT = 'nvidia-trial-v1';
   const preferences = { get() { try { return JSON.parse(localStorage.getItem('seneschal-nvidia-voice') || '{}') || {}; } catch { return {}; } }, set(value) { try { localStorage.setItem('seneschal-nvidia-voice', JSON.stringify(value)); } catch {} } };
-  let context, currentCapture, playback, playbackAnalyser, request, speechRequest, epoch = 0, speechEpoch = 0;
+  let context, currentCapture, playback, playbackAnalyser, request, speechRequest, independentSpeechActive = false, epoch = 0, speechEpoch = 0;
   const selected = () => document.getElementById('voiceServiceSelect')?.value === 'nvidia';
   const ready = () => selected() && document.getElementById('nvidiaVoiceConsent')?.checked;
+  const readyTyped = () => document.getElementById('typedVoiceProviderSelect')?.value === 'nvidia' && document.getElementById('typedNvidiaSpeechConsent')?.checked === true;
+  const readyApproval = () => document.getElementById('typedVoiceProviderSelect')?.value === 'nvidia' && document.getElementById('voiceApprovalAlerts')?.checked === true && document.getElementById('approvalNvidiaSpeechConsent')?.checked === true;
+  const APPROVAL_NOTICE = 'An approval is waiting for your review.';
   function wave(samples, inputRate) {
     const length = Math.floor(samples.length * 16000 / inputRate), buffer = new ArrayBuffer(44 + length * 2), view = new DataView(buffer);
     const text = (offset, value) => { for (let i = 0; i < value.length; i++) view.setUint8(offset + i, value.charCodeAt(i)); };
@@ -16,8 +19,12 @@
     }
     return buffer;
   }
-  async function call(action, body) {
-    if (!ready()) throw Error('Accept the NVIDIA cloud-audio notice in Voice first.');
+  async function call(action, body, mode = 'talk') {
+    if (mode === 'approval') {
+      if (action !== 'speak' || !readyApproval()) throw Error('Accept the separate NVIDIA approval-alert consent first.');
+      // The alert contains no conversation, permission, project or file details.
+      body = { text: APPROVAL_NOTICE };
+    } else if (mode === 'typed' ? action !== 'speak' || !readyTyped() : !ready()) throw Error(mode === 'typed' ? 'Accept the typed reply NVIDIA consent first.' : 'Accept the NVIDIA cloud-audio notice in Voice first.');
     const control = new AbortController(); request = control;
     if (action === 'speak') speechRequest = control;
     const timer = setTimeout(() => control.abort(), 40000);
@@ -35,9 +42,28 @@
     if (context.state === 'suspended') await context.resume();
     return context;
   }
+  // Priming audio from the user's typed Send gesture only opens the local
+  // playback context; it captures no audio and performs no network request.
+  async function preparePlayback() { if (ready()) await audioContext(); }
+  async function prepareTypedPlayback() { if (readyTyped()) await audioContext(); }
+  async function prepareApprovalPlayback() { if (readyApproval()) await audioContext(); }
+  async function checkTypedConfiguration() {
+    // This local status endpoint discloses only whether a provider key exists.
+    // It does not send microphone audio, chat text or a provider access request.
+    const control = new AbortController(), timer = setTimeout(() => control.abort(), 8000);
+    try {
+      const response = await fetch('/workspace/nvidia-speech/status', { method: 'GET', credentials: 'same-origin', signal: control.signal });
+      if (response.status === 404) return 'host';
+      if (!response.ok) return 'connection';
+      const status = await response.json();
+      return status?.configured === true ? 'configured' : status?.configured === false ? 'unconfigured' : 'connection';
+    } catch { return 'connection'; }
+    finally { clearTimeout(timer); }
+  }
   function stopCapture() { currentCapture?.cancel(); currentCapture = null; }
   function cancelSpeech() {
     speechEpoch++; speechRequest?.abort(); speechRequest = null;
+    independentSpeechActive = false;
     root.SeneschalAres?.setAnalyser(null);
     const node = playback; playback = null;
     if (node) { node.onended = null; try { node.stop(); node.disconnect(); } catch {} }
@@ -87,11 +113,12 @@
     })().catch(error => { cleanup(); if (!cancelled && turn === epoch) onError(error); });
     return handle;
   }
-  async function speak(text, { onState, onEnd, onError }) {
+  async function speakWithMode(text, { onState, onEnd, onError }, mode = 'talk') {
     const turn = epoch, speechTurn = ++speechEpoch;
+    independentSpeechActive = mode === 'typed' || mode === 'approval';
     try {
       onState('Preparing voice');
-      const data = await call('speak', { text: text.slice(0, 1000) });
+      const data = await call('speak', { text: text.slice(0, 1000) }, mode);
       if (turn !== epoch || speechTurn !== speechEpoch) return;
       const audio = await audioContext(), decoded = await audio.decodeAudioData(data);
       if (turn !== epoch || speechTurn !== speechEpoch) return;
@@ -100,16 +127,25 @@
       playbackAnalyser = analyser;
       if (analyser) { analyser.fftSize = 256; playback.connect(analyser); analyser.connect(audio.destination); root.SeneschalAres.setAnalyser(analyser); }
       else playback.connect(audio.destination);
-      const node = playback; node.onended = () => { if (playback === node) { playback = null; playbackAnalyser = null; root.SeneschalAres?.setAnalyser(null); } node.disconnect(); analyser?.disconnect(); if (turn === epoch && speechTurn === speechEpoch) onEnd(); };
+      const node = playback; node.onended = () => { if (playback === node) { playback = null; playbackAnalyser = null; root.SeneschalAres?.setAnalyser(null); } node.disconnect(); analyser?.disconnect(); if (turn === epoch && speechTurn === speechEpoch) { independentSpeechActive = false; onEnd(); } };
       onState('Speaking'); node.start();
-    } catch (error) { if (turn === epoch && speechTurn === speechEpoch) onError(error); }
+    } catch (error) { if (turn === epoch && speechTurn === speechEpoch) { independentSpeechActive = false; onError(error); } }
   }
+  const speak = (text, handlers) => speakWithMode(text, handlers, 'talk');
+  const speakTyped = (text, handlers) => speakWithMode(text, handlers, 'typed');
+  const speakApproval = handlers => speakWithMode(APPROVAL_NOTICE, handlers, 'approval');
   function init({ stopVoice = () => {} } = {}) {
     const select = document.getElementById('voiceServiceSelect'), consent = document.getElementById('nvidiaVoiceConsent'), notice = document.getElementById('nvidiaVoiceNotice'), status = document.getElementById('nvidiaVoiceStatus'), check = document.getElementById('checkNvidiaVoice');
     if (!select || !consent) return;
     const saved = preferences.get(); select.value = saved.service === 'nvidia' ? 'nvidia' : 'browser'; consent.checked = saved.consent === CONSENT;
     const render = () => { notice.hidden = !selected(); check.disabled = !ready(); };
-    const change = () => { stopVoice(); stop(); preferences.set({ service: select.value, consent: consent.checked ? CONSENT : '' }); render(); };
+    const change = () => {
+      stopVoice();
+      // Typed replies and approval notices are independent of Talk consent.
+      // Normal application invariants prevent a microphone turn overlapping either.
+      if (!independentSpeechActive) stop(); else { stopCapture(); if (request && request !== speechRequest) request.abort(); }
+      preferences.set({ service: select.value, consent: consent.checked ? CONSENT : '' }); render();
+    };
     select.addEventListener('change', change); consent.addEventListener('change', change); render();
     check.addEventListener('click', async () => {
       if (!ready() || check.disabled) return; check.disabled = true; status.textContent = 'Checking voice access…';
@@ -118,5 +154,5 @@
       finally { render(); }
     });
   }
-  root.SeneschalNvidiaVoice = { init, selected, ready, listen, speak, stop, cancelSpeech, wave };
+  root.SeneschalNvidiaVoice = { init, selected, ready, readyTyped, readyApproval, listen, speak, speakTyped, speakApproval, stop, cancelSpeech, preparePlayback, prepareTypedPlayback, prepareApprovalPlayback, checkTypedConfiguration, wave };
 })(window);

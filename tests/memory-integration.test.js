@@ -3,16 +3,20 @@ const {test}=require('node:test'), assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const {createMemoryStore}=require('../scripts/memory-store.cjs');
 const {createMemoryIntegration,canonicalProject}=require('../scripts/memory-integration.cjs');
+const {createTaskReferenceScope,REFERENCE_CONTEXT_PREFIX}=require('../scripts/task-reference-scope.cjs');
 const {allowedRoute}=require('../scripts/private-access-policy.cjs');
 const A='ses_a', B='ses_b', M='msg_fixture';
 const directory='/workspace/alpha', project=canonicalProject(directory,'Ubuntu');
 const word='I prefer concise answers.';
-function fixture() {
+function fixture({withReferences=false}={}) {
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'seneschal-memory-integration-'));
   const store=createMemoryStore({directory:path.join(root,'memory')});
   const calls=[], sessions=new Map([[A,{id:A,directory,title:'Alpha'}],[B,{id:B,directory:'/workspace/beta',title:'Beta'}]]);
   let now=1000, messages=[], failure=false, waiting=null, sessionWaiting=null;
-  const integration=createMemoryIntegration({store,distribution:'Ubuntu',localModel:m=>m.providerID==='local',schedule:false,clock:()=>now,
+  const referenceScope=withReferences ? createTaskReferenceScope({now:()=>now,resolveSession:async(id,workingDirectory)=>{
+    const session=sessions.get(id);return session?.directory===workingDirectory?session:null;
+  }}) : null;
+  const integration=createMemoryIntegration({store,distribution:'Ubuntu',localModel:m=>m.providerID==='local',schedule:false,clock:()=>now,referenceScope,
     engineRequest:async req=>{
       calls.push(req);
       if(req.method==='POST'){if(waiting)await waiting; if(failure)throw Error('disconnected'); return {status:204,data:null};}
@@ -24,7 +28,7 @@ function fixture() {
   function create(text, options={}) { return store.mutate({action:'create',record:{text,category:'communication',project:null,sharing:'selected',...options}}); }
   function body(providerID='cloud',text=word) {return {model:{providerID,modelID:'fixture-model'},agent:'build',messageID:M,system:'Existing guidance.',tools:{read:false},parts:[{type:'text',text}]};}
   function send(overrides={}) {return integration.send({sessionId:A,directory,body:body(),authoredText:word,...overrides});}
-  return {root,store,integration,calls,sessions,enable,create,send,body,advance(ms){now+=ms;},setMessages(v){messages=v;},setFailure(){failure=true;},setWaiting(v){waiting=v;},setSessionWaiting(v){sessionWaiting=v;}};
+  return {root,store,integration,referenceScope,calls,sessions,enable,create,send,body,advance(ms){now+=ms;},setMessages(v){messages=v;},setFailure(){failure=true;},setWaiting(v){waiting=v;},setSessionWaiting(v){sessionWaiting=v;}};
 }
 const posted=f=>f.calls.filter(c=>c.method==='POST');
 function user(id=M,text=word,sessionID=A){return {info:{id,sessionID,role:'user'},parts:[{type:'text',text}]};}
@@ -121,6 +125,76 @@ test('a second concurrent managed send is refused before sending a duplicate',as
   await assert.rejects(f.send(),/already submitting/);
   release();await first;assert.equal(posted(f).length,1);
 });
+const COPY_FIXTURE='Selected synthetic ordinary reference copy.';
+async function armReference(f,overrides={}) {
+  const result=await f.referenceScope.act({action:'enable',consent:true,sessionId:A,directory,model:f.body().model,minutes:5,files:[{name:'Scope notes.md',text:COPY_FIXTURE}],...overrides});
+  return result.active.id;
+}
+function referenceFixture(t) {
+  const f=fixture({withReferences:true});
+  t.after(()=>{f.referenceScope.dispose();f.integration.dispose();});
+  return f;
+}
+test('preapproved task references attach once to the normal Build prompt independently of personal memory',async t=>{
+  const f=referenceFixture(t),id=await armReference(f),body=f.body();
+  const result=await f.send({referenceScopeId:id,body});
+  assert.deepEqual(result.referenceUsed,{id,count:1});
+  assert.ok(!JSON.stringify(result).includes(COPY_FIXTURE));
+  assert.equal(f.calls.length,2,'a fresh session GET precedes the one existing prompt POST');
+  assert.equal(f.calls[0].method,'GET');assert.match(f.calls[0].url,/^\/session\/ses_a\?directory=/);
+  const payload=posted(f)[0].body;
+  assert.deepEqual(payload.tools,body.tools);assert.equal(payload.agent,body.agent);assert.equal(payload.system,body.system);
+  assert.deepEqual(payload.parts[0],body.parts[0]);assert.equal(payload.parts.length,2);
+  assert.equal(payload.parts[1].type,'text');assert.ok(payload.parts[1].text.startsWith(REFERENCE_CONTEXT_PREFIX));assert.match(payload.parts[1].text,/Selected synthetic ordinary reference copy/);
+  assert.equal(body.parts.length,1,'original prompt object is never mutated');
+  assert.equal(fs.existsSync(path.join(f.root,'memory')),false,'an independent scope does not create memory storage');
+  await assert.rejects(f.send({referenceScopeId:id}),error=>error.notSent===true);
+  assert.equal(posted(f).length,1);assert.equal((await f.referenceScope.act({action:'status'})).last.status,'used');
+});
+test('invalid model, role, phone, working directory and internal conversation never attach or consume copies',async t=>{
+  const f=referenceFixture(t),id=await armReference(f);
+  for(const mismatch of [{remote:true},{body:{...f.body(),agent:'plan'}},{body:f.body('other')},{directory:'/workspace/beta'},{directory:directory+'/.'},{body:{...f.body(),tools:{read:true}}}]) {
+    await assert.rejects(f.send({...mismatch,referenceScopeId:id}),error=>error.notSent===true);
+    assert.equal(posted(f).length,0);assert.equal((await f.referenceScope.act({action:'status'})).active.id,id);
+  }
+  const original=f.sessions.get(A);
+  for(const changed of [{...original,parentID:'ses_parent'},{...original,title:'[Board] fixture'},{...original,title:'[Unattended docs] fixture'}]) {
+    f.sessions.set(A,changed);
+    await assert.rejects(f.send({referenceScopeId:id}),error=>error.notSent===true);
+    assert.equal(posted(f).length,0);
+  }
+  await f.referenceScope.act({action:'revoke',id});
+  f.sessions.set(A,original);
+  await assert.rejects(f.send({referenceScopeId:id}),error=>error.notSent===true);
+  assert.equal(posted(f).length,0);
+});
+test('revocation or expiry during fresh session resolution blocks the entire send',async t=>{
+  for(const expire of [false,true]) {
+    const f=referenceFixture(t),id=await armReference(f);
+    let release;f.setSessionWaiting(new Promise(resolve=>release=resolve));
+    const pending=f.send({referenceScopeId:id});
+    if(expire) f.advance(5*60*1000); else await f.referenceScope.act({action:'revoke',id});
+    release();
+    await assert.rejects(pending,error=>error.notSent===true);
+    assert.equal(posted(f).length,0,'must not quietly send without the requested references');
+  }
+});
+test('an uncertain managed prompt consumes the scope without replay, even on explicit retry with the old ID',async t=>{
+  const f=referenceFixture(t),id=await armReference(f);f.setFailure();
+  await assert.rejects(f.send({referenceScopeId:id}),/disconnected/);
+  assert.equal(posted(f).length,1);assert.equal((await f.referenceScope.act({action:'status'})).last.status,'used');
+  await assert.rejects(f.send({referenceScopeId:id}),error=>error.notSent===true);
+  assert.equal(posted(f).length,1);
+});
+test('reference-copy turns are never learned as preferences, including explicitly reviewed history',async t=>{
+  const f=referenceFixture(t);f.enable({history:true});f.create('I prefer concise answers.');const id=await armReference(f);
+  const result=await f.send({referenceScopeId:id});
+  assert.equal(result.usedCount,1,'ordinary approved personal memory behavior is preserved');
+  const payload=posted(f)[0].body;
+  const source=user();source.parts=[...payload.parts];f.setMessages([source,answer()]);
+  f.advance(10000);await f.integration.reconcile();assert.equal(f.store.state().suggestions.length,0);
+  const reviewed=await f.integration.reviewHistory({sessionId:A,directory});assert.equal(reviewed.reviewed,0);assert.equal(f.store.state().suggestions.length,0);
+});
 test('paired access permits only narrow memory session and send routes, not management or history',()=>{
   assert.equal(allowedRoute('GET','/workspace/memory.js'),true);
   assert.equal(allowedRoute('GET','/workspace/memory/session'),true);
@@ -141,6 +215,12 @@ test('the ordinary composer crosses the existing permission preflight before man
   await sandbox.submitSessionInput(A,directory,prompt,()=>calls.push(['ready']), 'prompt_async',undefined,{authoredText:word});
   assert.deepEqual(calls,[['/session/'+A,'GET'],['ready'],['/workspace/memory/send','POST']]);
   assert.equal(disclosures.length,1);
+  const referenceScopeId='ref_0123456789abcdef0123456789abcdef';
+  let scopedPayload;
+  sandbox.workspace=async(route,options)=>{assert.equal(route,'/workspace/memory/send');scopedPayload=options.body;return{sessionId:A,records:[],usedCount:0,referenceUsed:{id:referenceScopeId,count:1}};};
+  const referenceResult=await sandbox.submitSessionInput(A,directory,{...prompt,agent:'build'},()=>{},'prompt_async',undefined,{authoredText:word,referenceScopeId});
+  assert.equal(scopedPayload.referenceScopeId,referenceScopeId);assert.equal(referenceResult.referenceUsed.id,referenceScopeId);
+  assert.equal(scopedPayload.body.parts.length,1,'file copies are never embedded by the browser preflight');
   sandbox.workspace=async()=>{throw Object.assign(new Error('Start a new conversation'),{notSent:true});};
   await assert.rejects(sandbox.submitSessionInput(A,directory,prompt,()=>{},'prompt_async',undefined,{authoredText:word}),error=>error.notSent===true&&!error.inputMayHaveReachedEngine);
 });

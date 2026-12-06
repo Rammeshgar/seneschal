@@ -1,15 +1,147 @@
 (function (root) {
   'use strict';
-  let view, enabled = true, paused = false, stage = 'Idle', analyser = null, generation = 0, initialized = false, nodes, sampler, loading = false, failed = false, floatingHome, loadAttempt = 0, loadDeadline;
+  let view, enabled = true, paused = false, motionStyle = 'expressive', stage = 'Idle', analyser = null, generation = 0, initialized = false, nodes, sampler, loading = false, failed = false, floatingHome, loadAttempt = 0, loadDeadline;
+  const performanceStyles = new Set(['expressive','professional','minimal']);
+  function setMotionStyle(value) {
+    motionStyle = performanceStyles.has(value) ? value : 'expressive';
+    try { localStorage.setItem('seneschal-ares-motion-style.v1', motionStyle); } catch {}
+    view?.setMotionStyle?.(motionStyle);
+    if (root.CustomEvent && root.dispatchEvent) root.dispatchEvent(new root.CustomEvent('seneschal:companion-motion'));
+  }
+  // The voice state and the engine state describe different things. Never let
+  // the end of playback reset the status of an active chat (or vice versa).
+  const statusLabels = Object.freeze({ idle:'Idle', working:'Agent working', reading:'Reading project material', researching:'Researching information', building:'Making changes', planning:'Organizing a plan', 'using-tools':'Using tools', 'tool-finished':'Tool finished', 'awaiting-approval':'Approval needed', 'awaiting-answer':'Answer needed', 'turn-ended':'Turn ended', error:'Agent reported an error', retrying:'Retrying', reconnecting:'Connection unavailable', listening:'Listening', speaking:'Speaking', 'preparing-voice':'Preparing voice', transcribing:'Transcribing', ready:'Ready', 'mic-muted':'Mic muted', thinking:'Thinking' });
+  function statusLabel(state) { const label = Object.hasOwn(statusLabels, state) ? statusLabels[state] : statusLabels.idle; return root.SeneschalI18n?.t(label) || label; }
+  const voiceStatus = Object.freeze({ Idle:'idle', Listening:'listening', Thinking:'thinking', Speaking:'speaking', 'Preparing voice':'preparing-voice', Transcribing:'transcribing', Ready:'ready', 'Mic muted':'mic-muted' });
+  let agentSession = '', phase = 'idle', observedWork = false, transient = '', statusTimer = 0, reportedStatus, compactStatus, lastVisualState;
+  const openTools = new Map();
+  // Recognize only exact known tool categories. Never retain a tool's name,
+  // arguments, output, or user content in the companion or its desktop feed.
+  const toolActivities = Object.freeze({read:'reading',glob:'reading',grep:'reading',list:'reading',websearch:'researching',webfetch:'researching',write:'building',edit:'building',apply_patch:'building',todowrite:'planning',todoread:'planning'});
+  const toolActivity = name => typeof name === 'string' && Object.hasOwn(toolActivities, name) ? toolActivities[name] : '';
+  function activeToolActivity() {
+    // Concurrent unlike tool categories should not imply a specific action.
+    const categories = new Set(openTools.values());
+    return categories.size === 1 ? categories.values().next().value : 'using-tools';
+  }
+  const clearTransient = () => { root.clearTimeout?.(statusTimer); statusTimer = 0; transient = ''; };
+  function setTransient(value, duration) {
+    clearTransient(); transient = value;
+    statusTimer = root.setTimeout?.(() => { transient = ''; statusTimer = 0; refreshStatus(); }, duration);
+  }
+  function selectAgentSession(id) {
+    const next = typeof id === 'string' ? id : '';
+    if (next === agentSession) return;
+    clearTransient(); agentSession = next; phase = 'idle'; observedWork = false; openTools.clear(); refreshStatus();
+  }
+  function currentEngineStatus(status) {
+    const value = typeof status === 'string' ? status : status?.type || status?.status;
+    if (value === 'retry') return 'retrying';
+    if (value === 'busy' || value === 'running') return 'working';
+    if (value === 'idle') return 'idle';
+    return '';
+  }
+  function syncPhase(value, observed = false) {
+    if (!value) return;
+    if (value === 'idle') {
+      // Only a native observed active -> idle transition can acknowledge the
+      // end of a turn. A failed delivery, snapshot, or abort is not success.
+      if (observed && observedWork && phase !== 'error') setTransient('turn-ended', 5000);
+      observedWork = false; openTools.clear();
+      if (transient === 'tool-finished') clearTransient();
+      if (phase !== 'error') phase = 'idle';
+    } else {
+      if (!observed && (phase === 'error' || transient === 'turn-ended')) return;
+      if (observed) observedWork = true;
+      if (transient === 'turn-ended') clearTransient();
+      phase = value;
+    }
+  }
+  function onAgentContext(event) {
+    const detail = event.detail || {}; if (typeof detail.sessionId !== 'string' || !detail.sessionId) return;
+    selectAgentSession(detail.sessionId); syncPhase(currentEngineStatus(detail.status)); refreshStatus();
+  }
+  function onAgentEvent(event) {
+    const payload = event.detail || {}, properties = payload.properties || {}, part = properties.part || {};
+    const id = part.sessionID || properties.sessionID || properties.info?.sessionID;
+    // A user may deliberately inspect the mascot while a decision is already
+    // waiting. A newly requested decision returns them to the conversation.
+    if (maximized && (payload.type === 'permission.asked' || (payload.type === 'question.asked' && id === agentSession))) {
+      leaveStage(); layout();
+    }
+    if (!agentSession || id !== agentSession) return;
+    if (payload.type === 'session.status') syncPhase(currentEngineStatus(properties.status), true);
+    else if (payload.type === 'session.idle') syncPhase('idle', true);
+    else if (payload.type === 'session.error') { clearTransient(); openTools.clear(); observedWork = false; phase = 'error'; }
+    else if (payload.type === 'message.part.updated' && part.type === 'tool') {
+      // Keep only bounded ephemeral IDs and fixed activity categories.
+      const key = typeof (part.id || part.callID) === 'string' ? (part.id || part.callID) : '';
+      const status = part.state?.status;
+      if (key && key.length <= 256 && (status === 'pending' || status === 'running')) {
+        if (openTools.size < 64 || openTools.has(key)) openTools.set(key, toolActivity(part.tool) || openTools.get(key) || 'using-tools');
+        observedWork = true; clearTransient(); phase = 'working';
+      } else if (key && (status === 'completed' || status === 'error')) {
+        const wasOpen = openTools.delete(key);
+        if (wasOpen && !openTools.size && status === 'completed') setTransient('tool-finished', 2300);
+      }
+    } else if (payload.type === 'message.part.removed' && typeof properties.partID === 'string') openTools.delete(properties.partID);
+    refreshStatus();
+  }
+  function statusSnapshot() {
+    const approval = document.getElementById('permissionDock');
+    const question = document.getElementById('questionDock');
+    const answer = question?.querySelector?.('button[aria-haspopup="dialog"]:not([hidden])');
+    const connection = document.getElementById('connectionPill');
+    // A disconnected stream cannot establish that a PC task stopped. The
+    // question dock may be visible on a fetch failure too; only its genuine
+    // Answer button is evidence that a question is available.
+    const connectionLabel = connection?.querySelector?.('span')?.textContent;
+    const liveLabel = root.SeneschalI18n?.t('Live') || 'Live';
+    const unavailable = (agentSession || approval && !approval.hidden) && connection && (!connection.classList?.contains('online') || (connectionLabel && connectionLabel !== 'Live' && connectionLabel !== liveLabel));
+    const state = unavailable ? 'reconnecting' : approval && !approval.hidden ? 'awaiting-approval' : question && !question.hidden && answer ? 'awaiting-answer' : phase === 'error' ? 'error' : ['Speaking', 'Transcribing', 'Preparing voice'].includes(stage) ? voiceStatus[stage] : phase === 'retrying' ? 'retrying' : openTools.size ? activeToolActivity() : transient === 'tool-finished' && phase === 'working' ? transient : phase === 'working' ? 'working' : transient === 'turn-ended' ? transient : voiceStatus[stage] || 'idle';
+    const label = statusLabel(state);
+    return { state, label };
+  }
+  function refreshStatus() {
+    const snapshot = statusSnapshot();
+    if (!reportedStatus || reportedStatus.state !== snapshot.state || reportedStatus.label !== snapshot.label) {
+      reportedStatus = snapshot;
+      // This is the entire read-only export for optional secondary views.
+      if (root.CustomEvent && root.dispatchEvent) root.dispatchEvent(new root.CustomEvent('seneschal:companion-status', { detail: { ...snapshot } }));
+    }
+    if (!nodes) return;
+    // An urgent decision always owns the body performance. Speech may still
+    // animate the mouth without replacing the approval gesture.
+    const visualState = snapshot.state;
+    view?.setSpeaking?.(stage === 'Speaking');
+    if (visualState !== lastVisualState) { lastVisualState = visualState; view?.setState(visualState); }
+    nodes.panel.setAttribute('data-agent-state', snapshot.state);
+    nodes.toggle.setAttribute('data-agent-state', snapshot.state);
+    const toggleLabel = enabled ? 'Hide Seneschal companion' : 'Show Seneschal companion';
+    const accessibleToggle = `${root.SeneschalI18n?.t(toggleLabel) || toggleLabel} · ${snapshot.label}`;
+    if (nodes.toggle.getAttribute?.('aria-label') !== accessibleToggle) nodes.toggle.setAttribute('aria-label', accessibleToggle);
+    if (compactStatus && compactStatus.textContent !== snapshot.label) compactStatus.textContent = snapshot.label;
+    const rawLabel = gesture?.kind === 'move' && gesture.moved && sidebarDrop(gesture.last) ? 'Release to dock in sidebar' : failed ? failure : loading ? 'Loading Seneschal…' : statusLabels[snapshot.state];
+    const label = root.SeneschalI18n?.t(rawLabel) || rawLabel;
+    if (nodes.status.textContent !== label) {
+      if (root.SeneschalI18n?.setText) root.SeneschalI18n.setText(nodes.status, rawLabel);
+      else nodes.status.textContent = label;
+    }
+  }
   const failure = 'Seneschal could not load. Voice still works. Check browser 3D support; after an update, restart Seneschal when tasks finish and reload.';
   const preference = { get() { try { return localStorage.getItem('seneschal-ares-visible') !== 'false'; } catch { return true; } }, set(value) { try { localStorage.setItem('seneschal-ares-visible', String(value)); } catch {} } };
   const reduced = root.matchMedia?.('(prefers-reduced-motion: reduce)');
   const MIN_WIDTH = 260; // Room for four controls plus the 44px resize handle.
   const defaults = () => ({ floating: false, dockSide: 'right', width: MIN_WIDTH, height: 260, x: 1, y: 1, minimized: false, yaw: 0, pitch: 0 });
   const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
-  let settings = defaults(), maximized = false, gesture = null, orbitGesture = null, rendered, onScreen = true, reservation = '', geometryKey = '', dragPreview;
-  let readingRevision = 0, keepLatest = false;
-  function stopReadingRestore() { readingRevision++; keepLatest = false; const scroll = document.getElementById('messageScroll'); if (scroll) scroll.style.overflowAnchor = ''; }
+  let settings = defaults(), maximized = false, stageContext = null, folded = false, gesture = null, orbitGesture = null, rendered, onScreen = true, reservation = '', geometryKey = '', dragPreview;
+  let readingRevision = 0, keepLatest = false, previousReading = null;
+  function readingMetrics(scroll) {
+    if (!scroll || !Number.isFinite(scroll.scrollHeight) || !Number.isFinite(scroll.scrollTop)) return null;
+    return { top: scroll.scrollTop, height: scroll.clientHeight, gap: scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop };
+  }
+  function rememberReading(scroll) { previousReading = readingMetrics(scroll); }
+  function stopReadingRestore() { readingRevision++; keepLatest = false; const scroll = document.getElementById('messageScroll'); if (scroll) { scroll.style.overflowAnchor = ''; rememberReading(scroll); } }
   function readLayout() {
     try {
       const value = JSON.parse(localStorage.getItem('seneschal-ares-layout') || 'null');
@@ -33,12 +165,22 @@
   function bounds() {
     const viewport = root.visualViewport, form = nodes.form.getBoundingClientRect(), header = document.getElementById('sessionHeader')?.getBoundingClientRect();
     const conversation = document.querySelector?.('.conversation-panel')?.getBoundingClientRect();
+    const content = document.querySelector?.('.conversation-content')?.getBoundingClientRect();
     const history = document.querySelector?.('.conversation-history')?.getBoundingClientRect();
-    const left = Math.max(viewport?.offsetLeft || 0, conversation?.left || 0) + 8, top = Math.max((viewport?.offsetTop || 0) + 8, header?.bottom || 60, history?.height ? history.top : 0) + 8;
+    const compactSlot = document.getElementById('aresCompactSlot');
+    // Measure the history's unobstructed area. A previously folded inline card
+    // pushes the history down; remove its own contribution when deciding whether
+    // there is room to restore the side lane. This avoids layout oscillation.
+    const historyTop = history?.height ? (compactSlot?.getBoundingClientRect?.().height > 0 && content ? content.top : history.top) : content?.top || conversation?.top || 0;
+    const left = Math.max(viewport?.offsetLeft || 0, conversation?.left || 0) + 8, top = Math.max((viewport?.offsetTop || 0) + 8, header?.bottom || 60, historyTop) + 8;
     // Only the small drag preview crosses the boundary; the real companion
     // keeps its reservation and never jumps over the input during a gesture.
     const right = Math.min(root.innerWidth, (viewport?.offsetLeft || 0) + (viewport?.width || root.innerWidth), conversation?.right || root.innerWidth) - 8;
-    const bottom = Math.min((viewport?.offsetTop || 0) + (viewport?.height || root.innerHeight) - 8, form.top - 8);
+    // The approval/questions region is between history and composer. A
+    // floating mascot belongs beside the history only, never on a decision.
+    const liveDecision = document.querySelector?.('#permissionDock:not([hidden]), #questionDock:not([hidden])')?.getBoundingClientRect?.();
+    const bottom = Math.min((viewport?.offsetTop || 0) + (viewport?.height || root.innerHeight) - 8, form.top - 8,
+      history?.height ? history.bottom - 8 : Infinity, liveDecision?.top > top ? liveDecision.top - 8 : Infinity);
     return { left, top, width: Math.max(0, right - left), height: Math.max(0, bottom - top) };
   }
   function sidebarVisible(side) {
@@ -54,10 +196,10 @@
     const scroll = document.getElementById('messageScroll'), list = document.getElementById('messageList');
     if (!scroll || !list) return;
     const welcome=document.getElementById('welcomeView'), homeVisible=(welcome && !welcome.hidden)||Boolean(document.querySelector?.('.creator-page-open'));
-    const available = homeVisible ? document.querySelector?.('.conversation-content').clientWidth : scroll.clientWidth, start = side === 'left' ? width + 24 : 48, end = side === 'right' ? width + 64 : 48;
+    const available = (homeVisible ? document.querySelector?.('.conversation-content')?.clientWidth : scroll.clientWidth) || 0, start = side === 'left' ? width + 24 : 48, end = side === 'right' ? width + 64 : 48;
     const messageLimit=Number(root.getComputedStyle?.(document.documentElement)?.getPropertyValue('--workspace-content-width')?.replace('px',''))||880;
-    const messageWidth = Math.min(messageLimit, available - start - end);
-    const left = clamp((available - messageLimit) / 2, start, available - end - messageWidth);
+    const messageWidth = Math.max(0, Math.min(messageLimit, available - start - end));
+    const left = clamp((available - messageLimit) / 2, start, Math.max(start, available - end - messageWidth));
     const next = side ? `${left}|${messageWidth}|${homeVisible}` : '';
     for(const welcome of [document.getElementById('welcomeView'),document.getElementById('creatorWorkspacePage')].filter(Boolean)) {welcome.classList.toggle('companion-home-reserved',Boolean(side));welcome.style.setProperty('--companion-home-left',`${side==='left'?width+24:24}px`);welcome.style.setProperty('--companion-home-width',`${Math.max(0,available-(side==='left'?width+48:width+88))}px`);}
     if (reservation === next) return;
@@ -66,24 +208,81 @@
     scroll.style.setProperty('--companion-message-left', `${left}px`);
     scroll.style.setProperty('--companion-message-width', `${messageWidth}px`);
   }
+  function layoutContext() {
+    const approval = document.getElementById('permissionDock'), question = document.getElementById('questionDock'), badge = document.getElementById('compactPermissionBadge');
+    // Only the visible decision flags and the existing display counters are
+    // needed. Never copy approval targets, requests, or conversation content.
+    return {
+      approval: Boolean(approval && !approval.hidden),
+      answer: Boolean(question && !question.hidden),
+      approvalCount: badge && !badge.hidden ? badge.textContent : '',
+      answerStatus: question && !question.hidden ? question.querySelector?.('[role="status"]')?.textContent || '' : '',
+      surface: Boolean(document.querySelector?.('dialog[open]:not(#aresStage), #modelPickerMenu:not([hidden])')),
+      sidebar: Boolean(document.querySelector?.('.sidebar.open')),
+      inspector: Boolean(root.innerWidth <= 1120 && document.getElementById('inspector')?.classList?.contains('open')),
+      options: Boolean(root.innerWidth <= 680 && document.getElementById('composerOptions')?.open),
+    };
+  }
+  function newDecision(context) {
+    return stageContext && ((context.approval && (!stageContext.approval || context.approvalCount !== stageContext.approvalCount)) ||
+      (context.answer && (!stageContext.answer || context.answerStatus !== stageContext.answerStatus)));
+  }
+  function enterStage() {
+    if (settings.minimized) { settings.minimized = false; saveLayout(); }
+    maximized = true;
+    stageContext = layoutContext();
+  }
+  function leaveStage() { maximized = false; stageContext = null; }
+  const translated = value => root.SeneschalI18n?.t(value) || value;
+  function updateLayoutControls() {
+    const minimizeLabel = folded ? 'Restore Seneschal' : 'Minimize Seneschal';
+    nodes.minimize.setAttribute('aria-expanded', String(!folded));
+    nodes.minimize.setAttribute('aria-label', translated(minimizeLabel));
+    nodes.minimize.title = translated(minimizeLabel);
+    const minimizeGlyph = folded ? '□' : '−';
+    if (nodes.minimize.textContent !== minimizeGlyph) nodes.minimize.textContent = minimizeGlyph;
+    const maximizeLabel = maximized ? 'Return to chat' : 'Maximize Seneschal';
+    nodes.maximize.setAttribute('aria-pressed', String(maximized));
+    nodes.maximize.setAttribute('aria-label', translated(maximizeLabel));
+    nodes.maximize.title = translated(maximized ? 'Return to chat (Escape)' : 'Maximize Seneschal');
+    const maximizeText = maximized ? translated('Return to chat') : '⛶';
+    if (nodes.maximize.textContent !== maximizeText) nodes.maximize.textContent = maximizeText;
+  }
   function layout() {
     if (!nodes) return;
     const readingScroll = document.getElementById('messageScroll'), readingList = document.getElementById('messageList');
-    const following = keepLatest || (readingScroll && readingScroll.scrollHeight - readingScroll.clientHeight - readingScroll.scrollTop < 60);
+    const currentReading = readingMetrics(readingScroll);
+    // A decision may shrink the viewport before its mutation observer runs.
+    // Preserve the prior follow position if the user was already at the end.
+    const following = keepLatest || Boolean(currentReading && (currentReading.gap < 60 ||
+      (previousReading && previousReading.gap < 60 && previousReading.height !== currentReading.height && Math.abs(previousReading.top - currentReading.top) < 3)));
     const edge = readingScroll?.getBoundingClientRect().top;
     const anchor = [...(readingList?.children || [])].find(node => node.getBoundingClientRect().bottom > edge + 1);
     const anchorTop = anchor?.getBoundingClientRect().top;
-    const shell = document.getElementById('appShell'), inspector = document.getElementById('inspector'), slot = document.getElementById(settings.dockSide==='left'?'aresLeftSidebarSlot':'aresSidebarSlot');
+    const inspector = document.getElementById('inspector'), slot = document.getElementById(settings.dockSide==='left'?'aresLeftSidebarSlot':'aresSidebarSlot');
+    const context = layoutContext();
+    // Stage visibility and stage state must always settle together; moving a
+    // hidden panel into a closed dialog was the previous dead-end bug.
+    const forcedReturn = maximized && (!enabled || document.hidden || context.surface || newDecision(context) ||
+      (context.sidebar && !stageContext?.sidebar) || (context.inspector && !stageContext?.inspector) || (context.options && !stageContext?.options));
+    if (forcedReturn) leaveStage();
+    else if (maximized) stageContext = context;
     const docked = !maximized && !settings.floating && Boolean(slot && sidebarVisible(settings.dockSide));
-    const area = bounds(), width = Math.min(clamp(settings.width, MIN_WIDTH, 420), area.width);
-    const scroll = document.getElementById('messageScroll');
-    const compact = !maximized && !docked && (settings.minimized || area.width < width + 540 || area.height < 210);
+    const decisionPending = context.approval || context.answer;
+    const area = bounds(), sideRoom = area.width >= MIN_WIDTH + 540 && area.height >= (decisionPending ? 174 : 210);
+    const width = Math.min(clamp(settings.width, MIN_WIDTH, 420), area.width, sideRoom ? area.width - 540 : area.width);
+    // Keep an actual side lane even during a pending decision when there is
+    // room. On narrow/short layouts use one small header, not a full-width
+    // empty band above the transcript. The saved position is unchanged.
+    const compact = !maximized && !docked && (settings.minimized || !sideRoom);
     let compactSlot = document.getElementById('aresCompactSlot');
     if (!compactSlot) {
       compactSlot = document.createElement('div'); compactSlot.id = 'aresCompactSlot'; compactSlot.className = 'ares-compact-slot';
       document.querySelector?.('.conversation-content')?.prepend(compactSlot);
     }
-    const compactPreview=compact&&!settings.minimized&&(root.visualViewport?.height||root.innerHeight)>=640&&(area.height+(compactSlot?.getBoundingClientRect?.().height||0))>=360;
+    const compactPreview = compact && !decisionPending && !settings.minimized && area.width <= 680 &&
+      (root.visualViewport?.height || root.innerHeight) >= 640 && area.height >= 360;
+    folded = !maximized && (settings.minimized || (compact && !compactPreview));
     const destination = maximized ? nodes.stage : docked ? slot : compact ? compactSlot : floatingHome;
     if (destination && nodes.panel.parentNode !== destination) destination.appendChild(nodes.panel);
     nodes.panel.classList?.toggle('ares-docked', docked);
@@ -91,25 +290,24 @@
     nodes.panel.classList?.toggle('ares-maximized', maximized);
     nodes.panel.classList?.toggle('ares-compact', compact);
     nodes.panel.classList?.toggle('ares-compact-preview',compactPreview);
+    nodes.panel.classList?.toggle('ares-short-lane',!failed && !maximized && !docked && !compact && area.height < 210);
     const dropReady = gesture?.kind === 'move' && gesture.moved && sidebarDrop(gesture.last);
     inspector?.classList?.toggle('ares-drop-target', dropReady==='right');
     document.querySelector?.('.sidebar')?.classList.toggle('ares-drop-target',dropReady==='left');
-    const rawLabel = dropReady ? 'Release to dock in sidebar' : failed ? failure : loading ? 'Loading Seneschal…' : stage;
-    const label = root.SeneschalI18n?.t(rawLabel) || rawLabel;
-    if (nodes.status.textContent !== label) {
-      if (root.SeneschalI18n?.setText) root.SeneschalI18n.setText(nodes.status, rawLabel);
-      else nodes.status.textContent = label;
-    }
+    refreshStatus();
     const height = settings.minimized && !maximized ? 46 : Math.min(settings.height, area.height);
     const side = settings.x < .5 ? 'left' : 'right';
     const left = side === 'left' ? area.left : area.left + Math.max(0, area.width - width - 40), top = area.top + Math.max(0, area.height - height) * settings.y;
-    const obstructed = document.querySelector?.('dialog[open]:not(#aresStage), #permissionDock:not([hidden]), #questionDock:not([hidden]), #modelPickerMenu:not([hidden])') || (!docked && document.querySelector?.('.sidebar.open')) || (!docked && !maximized && ((root.innerWidth <= 680 && document.getElementById('composerOptions')?.open) || (root.innerWidth <= 1120 && inspector?.classList?.contains('open') && !gesture?.moved)));
-    const visible = enabled && (docked || maximized || compact || (area.width >= 200 && area.height >= 190)) && !document.hidden && !obstructed;
+    // A deliberate full screen remains open for decisions already visible at
+    // entry. Its labelled Return button and Escape both restore the chat.
+    const obstructed = context.surface || (!docked && !maximized && (context.sidebar || context.options || (context.inspector && !gesture?.moved)));
+    const visible = enabled && (docked || maximized || compact || sideRoom) && !document.hidden && !obstructed;
     // Temporary occlusion leaves the lane intact; hiding/minimizing releases it.
     reserveMessages(enabled && !docked && !maximized && !compact ? side : '', width);
     nodes.panel.hidden = !visible;
     Object.assign(nodes.panel.style, { width: `${width}px`, height: `${height}px`, left: `${left}px`, top: `${top}px`, right: 'auto', bottom: 'auto' });
-    const nextGeometry = `${enabled}|${docked}|${compact}|${maximized}|${reservation}`;
+    if (compactPreview) nodes.panel.style.setProperty('--ares-preview-height', `${clamp(area.height - 176, 168, 200)}px`);
+    const nextGeometry = `${enabled}|${visible}|${docked}|${compact}|${compactPreview}|${maximized}|${reservation}|${Math.round(area.height)}`;
     if (geometryKey !== nextGeometry && readingScroll) {
       geometryKey = nextGeometry;
       const revision = ++readingRevision; keepLatest = following;
@@ -118,39 +316,39 @@
         if (revision !== readingRevision) return;
         const top = following ? readingScroll.scrollHeight : anchor ? readingScroll.scrollTop + anchor.getBoundingClientRect().top - anchorTop : readingScroll.scrollTop;
         if (readingScroll.scrollTo) readingScroll.scrollTo({ top, behavior: 'instant' }); else readingScroll.scrollTop = top;
+        rememberReading(readingScroll);
       };
       restore();
       // Flex layout and the browser's native anchoring settle after reparenting.
       // One bounded follow-up keeps the same reading position; no scroll loop.
       if (root.requestAnimationFrame) root.requestAnimationFrame(() => { restore(); root.requestAnimationFrame(() => { if (revision === readingRevision) { keepLatest = false; readingScroll.style.overflowAnchor = ''; } }); });
       else { keepLatest = false; readingScroll.style.overflowAnchor = ''; }
-    }
+    } else rememberReading(readingScroll);
     if (maximized && visible && !nodes.stage.open) nodes.stage.showModal?.();
     if ((!maximized || !visible) && nodes.stage.open) nodes.stage.close?.();
+    updateLayoutControls();
+    if (forcedReturn && visible && !context.surface) nodes.maximize.focus({ preventScroll: true });
     const rect = docked || compact ? nodes.panel.getBoundingClientRect() : { left, top, width, height };
     rendered = { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
     nodes.drag.disabled = maximized;
-    nodes.drag.setAttribute('aria-label',compact?'Open Seneschal companion':'Move Seneschal; drag or use arrow keys'); nodes.resize.hidden = docked || maximized || compact || settings.minimized;
+    nodes.drag.setAttribute('aria-label',translated(folded?'Restore Seneschal':'Move Seneschal; drag or use arrow keys')); nodes.drag.title = translated(folded?'Restore Seneschal':'Drag to move; arrow keys also move'); nodes.resize.hidden = docked || maximized || compact || settings.minimized;
     nodes.layoutButton.hidden = maximized; nodes.talk.hidden = !maximized;
     nodes.cameraHome.hidden = !maximized;
     nodes.feedback.hidden = !maximized;
-    view?.setVisible(visible && (!compact || compactPreview) && onScreen && (!settings.minimized || maximized));
+    view?.setVisible(visible && !folded && (maximized || onScreen));
     view?.resize();
   }
   function refresh() {
     if (!nodes) return;
-    nodes.toggle.setAttribute('aria-pressed', String(enabled)); nodes.toggle.title = enabled ? 'Hide Seneschal companion' : 'Show Seneschal companion';
+    nodes.toggle.setAttribute('aria-pressed', String(enabled));
     const toggleState = document.getElementById('aresToggleState'); if (toggleState) toggleState.textContent = enabled ? 'On' : 'Off';
     nodes.enabled.checked = enabled;
     if (nodes.retry) nodes.retry.hidden = !failed;
     nodes.motion.setAttribute('aria-pressed', String(paused)); nodes.motion.textContent = paused ? '▶' : 'Ⅱ'; nodes.motion.setAttribute('aria-label', paused ? 'Resume Seneschal motion' : 'Pause Seneschal motion');
-    nodes.minimize.setAttribute('aria-expanded', String(!settings.minimized || maximized)); nodes.minimize.setAttribute('aria-label', settings.minimized && !maximized ? 'Restore Seneschal' : 'Minimize Seneschal'); nodes.minimize.textContent = settings.minimized && !maximized ? '□' : '−';
-    nodes.maximize.setAttribute('aria-pressed', String(maximized)); nodes.maximize.setAttribute('aria-label', maximized ? 'Restore Seneschal from full screen' : 'Maximize Seneschal');
     nodes.talk.textContent = stage === 'Idle' ? 'Start Talk' : 'Stop Talk';
     nodes.feedback.textContent = document.getElementById('voiceFeedback')?.textContent || 'Uses your current conversation and voice service.';
     view?.setPaused(paused || Boolean(reduced?.matches));
-    nodes.status.textContent = failed ? failure : loading ? 'Loading Seneschal…' : stage;
-    view?.setState(stage);
+    refreshStatus();
     view?.setCamera?.(settings.yaw, settings.pitch);
     layout();
   }
@@ -158,21 +356,23 @@
     enabled = Boolean(value); preference.set(enabled); generation++; const turn = generation;
     root.clearTimeout?.(loadDeadline);
     loading = enabled; failed = false;
-    if (!enabled) { gesture = null; orbitGesture = null; maximized = false; closeLayoutMenu(); view?.dispose(); view = null; nodes.host.replaceChildren(); refresh(); return; }
+    if (!enabled) { gesture = null; orbitGesture = null; leaveStage(); closeLayoutMenu(); view?.dispose(); view = null; nodes.host.replaceChildren(); refresh(); return; }
     refresh(); nodes.status.textContent = 'Loading Seneschal…';
     loadDeadline = root.setTimeout?.(() => {
       if (enabled && turn === generation && loading) { generation++; loading = false; failed = true; view?.dispose(); view = null; refresh(); }
-    }, 20000);
+    }, 35000);
     try {
       const module = await loadScene(); if (!enabled || turn !== generation) return;
-      view?.dispose();
+      view?.dispose(); lastVisualState = undefined;
       view = module.createAresView(nodes.host, { level, ready() { if (enabled && turn === generation) { root.clearTimeout?.(loadDeadline); loading = false; refresh(); } }, error() { if (enabled && turn === generation) { root.clearTimeout?.(loadDeadline); loading = false; failed = true; refresh(); } } });
+      view.setMotionStyle?.(motionStyle);
       refresh();
     } catch { if (enabled && turn === generation) { root.clearTimeout?.(loadDeadline); loading = false; failed = true; refresh(); } }
   }
   function setState(value) {
     stage = ['Listening', 'Thinking', 'Speaking', 'Preparing voice', 'Transcribing', 'Ready', 'Mic muted'].includes(value) ? value : 'Idle';
-    refresh();
+    if (nodes) nodes.talk.textContent = stage === 'Idle' ? 'Start Talk' : 'Stop Talk';
+    refreshStatus();
   }
   function setAnalyser(value) { analyser = value || null; sampler = null; }
   function place(rect) {
@@ -280,7 +480,21 @@
     const ids = { toggle: 'aresToggle', enabled: 'aresEnabled', panel: 'aresCompanion', host: 'aresCanvas', status: 'aresStatus', close: 'aresClose', motion: 'aresMotion', form: 'composerForm', retry: 'aresRetry', drag: 'aresDrag', resize: 'aresResize', minimize: 'aresMinimize', maximize: 'aresMaximize', reset: 'aresReset', stage: 'aresStage', layoutButton: 'aresLayoutButton', layoutPanel: 'aresLayoutPanel', talk: 'aresTalk', feedback: 'aresVoiceFeedback', dock: 'aresDock', cameraReset: 'aresCameraReset', cameraHome: 'aresCameraHome' };
     nodes = Object.fromEntries(Object.entries(ids).map(([key, id]) => [key, document.getElementById(id)]));
     if (Object.values(nodes).some(node => !node)) { nodes = null; return; }
+    if (nodes.drag.append) {
+      compactStatus = document.createElement('span'); compactStatus.className = 'ares-compact-status'; compactStatus.setAttribute('aria-hidden', 'true'); nodes.drag.append(compactStatus);
+    }
+    root.addEventListener('seneschal-session-selected', event => selectAgentSession(event.detail));
+    root.addEventListener('seneschal-progress-context', onAgentContext);
+    root.addEventListener('seneschal-progress-turn-start', event => {
+      if (event.detail !== agentSession) return;
+      clearTransient(); openTools.clear(); observedWork = false; phase = 'working'; refreshStatus();
+    });
+    root.addEventListener('seneschal-activity', onAgentEvent);
+    root.addEventListener('seneschal:languagechange', refreshStatus);
     initialized = true; enabled = preference.get(); settings = readLayout(); floatingHome = nodes.panel.parentNode;
+    try { const saved = localStorage.getItem('seneschal-ares-motion-style.v1'); if (performanceStyles.has(saved)) motionStyle = saved; } catch {}
+    const motionChoice = document.getElementById('aresPerformanceStyle');
+    if (motionChoice) { motionChoice.value = motionStyle; motionChoice.addEventListener('change', () => setMotionStyle(motionChoice.value)); }
     // Move existing layouts to the new sidebar home once. Explicit visibility,
     // minimization and camera preferences survive; subsequent dragging persists.
     try {
@@ -290,13 +504,25 @@
     } catch {}
     function reveal() {
       if (root.innerWidth <= 680) {
-        settings.minimized=false;maximized=true;refresh();
         const options = document.getElementById('composerOptions'); if (options) options.open = false;
         const voice = document.getElementById('voiceOptionsPanel'); if (voice?.matches?.(':popover-open')) voice.hidePopover();
+        enterStage(); refresh();
+      } else if (settings.minimized) {
+        settings.minimized = false; saveLayout(); refresh();
       }
       layout(); document.getElementById(settings.dockSide==='left'?'aresLeftSidebarSlot':'aresSidebarSlot')?.scrollIntoView?.({ block: 'nearest' });
     }
-    nodes.drag.addEventListener('click',()=>{if(nodes.panel.classList.contains('ares-compact')){maximized=true;settings.minimized=false;refresh();nodes.maximize.focus({preventScroll:true});}});
+    function restoreCompanion() {
+      closeLayoutMenu(); finishGesture(true);
+      if (settings.minimized) { settings.minimized = false; saveLayout(); }
+      refresh();
+      // An automatic fold means the transcript cannot spare a real card.
+      // Restore must still reveal the actual character, using the deliberate
+      // full-screen stage with a clear way back to any pending decision.
+      if (folded) { enterStage(); refresh(); nodes.maximize.focus({ preventScroll: true }); }
+    }
+    function returnToChat() { leaveStage(); refresh(); if (!nodes.panel.hidden) nodes.maximize.focus({ preventScroll: true }); }
+    nodes.drag.addEventListener('click',()=>{if(folded)restoreCompanion();else if(nodes.panel.classList.contains('ares-compact-preview')){enterStage();refresh();nodes.maximize.focus({preventScroll:true});}});
     nodes.toggle.addEventListener('click', () => { const next = !enabled; void show(next, loadScene); if (next) reveal(); });
     nodes.enabled.addEventListener('change', () => { void show(nodes.enabled.checked, loadScene); if (nodes.enabled.checked) reveal(); });
     nodes.retry.addEventListener('click', () => { void show(true, loadScene); reveal(); });
@@ -307,19 +533,19 @@
       event.preventDefault();
       if (gesture) finishGesture(true);
       else if (orbitGesture) finishOrbit(true);
-      else if (maximized) { maximized = false; refresh(); nodes.maximize.focus({ preventScroll: true }); }
+      else if (maximized) returnToChat();
       else { void show(false, loadScene); nodes.toggle.focus({ preventScroll: true }); }
     });
-    nodes.stage.addEventListener('cancel', event => { event.preventDefault(); maximized = false; refresh(); nodes.maximize.focus({ preventScroll: true }); });
+    nodes.stage.addEventListener('cancel', event => { event.preventDefault(); returnToChat(); });
     nodes.stage.addEventListener('keydown', event => {
       if (event.key !== 'Tab') return;
-      const controls = [...nodes.stage.querySelectorAll('button:not([disabled]):not([hidden])')].filter(button => button.getClientRects().length);
+      const controls = [...nodes.stage.querySelectorAll('button:not([disabled]):not([hidden]),select:not([disabled]):not([hidden]),input:not([disabled]):not([hidden]),a[href]')].filter(control => control.getClientRects().length);
       const target = event.shiftKey && document.activeElement === controls[0] ? controls.at(-1) : !event.shiftKey && document.activeElement === controls.at(-1) ? controls[0] : null;
       if (target) { event.preventDefault(); target.focus({ preventScroll: true }); }
     });
     nodes.motion.addEventListener('click', () => { paused = !paused; refresh(); });
-    nodes.minimize.addEventListener('click', () => { closeLayoutMenu(); settings.minimized = maximized ? true : !settings.minimized; maximized = false; saveLayout(); refresh(); });
-    nodes.maximize.addEventListener('click', () => { closeLayoutMenu(); finishGesture(true); maximized = !maximized; refresh(); nodes.maximize.focus({ preventScroll: true }); });
+    nodes.minimize.addEventListener('click', () => { if (folded) { restoreCompanion(); return; } closeLayoutMenu(); settings.minimized = true; leaveStage(); saveLayout(); refresh(); });
+    nodes.maximize.addEventListener('click', () => { closeLayoutMenu(); finishGesture(true); if (maximized) { returnToChat(); return; } enterStage(); refresh(); nodes.maximize.focus({ preventScroll: true }); });
     nodes.reset.addEventListener('click', () => { settings = { ...defaults(), yaw: settings.yaw, pitch: settings.pitch }; closeLayoutMenu(); saveLayout(); refresh(); nodes.drag.focus({ preventScroll: true }); });
     function dock(side) {
       closeLayoutMenu();settings.floating=false;settings.minimized=false;settings.dockSide=side;
@@ -352,21 +578,40 @@
     root.addEventListener('resize', () => { finishGesture(true); finishOrbit(true); layout(); }); root.visualViewport?.addEventListener('resize', layout);
     const readingScroll = document.getElementById('messageScroll');
     for (const type of ['wheel', 'touchstart', 'pointerdown', 'keydown']) readingScroll?.addEventListener(type, stopReadingRestore, { passive: true });
+    readingScroll?.addEventListener('scroll', () => {
+      // Scroll events caused by a pre-observer layout resize should not
+      // erase the earlier latest-message reading position.
+      if (!previousReading || previousReading.height === readingScroll.clientHeight) rememberReading(readingScroll);
+    }, { passive: true });
     document.addEventListener('visibilitychange', refresh); reduced?.addEventListener('change', refresh);
-    if (root.ResizeObserver) new root.ResizeObserver(layout).observe(nodes.form);
+    if (root.ResizeObserver) {
+      const observer = new root.ResizeObserver(layout);
+      for (const element of [nodes.form, document.getElementById('conversationBottom'), document.querySelector?.('.conversation-history')].filter(Boolean)) observer.observe(element);
+    }
     if (root.IntersectionObserver) new root.IntersectionObserver(entries => {
       onScreen = entries.some(entry => entry.isIntersecting);
-      view?.setVisible(onScreen && !nodes.panel.hidden && (!nodes.panel.classList.contains('ares-compact')||nodes.panel.classList.contains('ares-compact-preview')) && (!settings.minimized || maximized));
+      view?.setVisible((maximized || onScreen) && !nodes.panel.hidden && !folded);
     }).observe(nodes.panel);
     if (root.MutationObserver) {
       const observer = new root.MutationObserver(layout);
       for (const element of document.querySelectorAll('dialog:not(#aresStage), #permissionDock, #questionDock, #modelPickerMenu, #inspector, #composerOptions, #appShell, .sidebar, body, #welcomeView, #messageScroll, #sessionHeader')) observer.observe(element, { attributes: true, attributeFilter: ['hidden', 'open', 'class'] });
+      // Polling can discover more requests while the decision dock remains
+      // open. Observe the existing public counters as well as visibility.
+      const approvalBadge = document.getElementById('compactPermissionBadge');
+      if (approvalBadge) observer.observe(approvalBadge, { attributes: true, attributeFilter: ['hidden'], childList: true, characterData: true, subtree: true });
+      const questionStatus = document.getElementById('questionDock')?.querySelector('[role="status"]');
+      if (questionStatus) observer.observe(questionStatus, { childList: true, characterData: true, subtree: true });
       const feedback = document.getElementById('voiceFeedback');
       if (feedback) new root.MutationObserver(() => { nodes.feedback.textContent = feedback.textContent; }).observe(feedback, { childList: true, characterData: true, subtree: true });
+      const stateObserver = new root.MutationObserver(refreshStatus);
+      for (const id of ['permissionDock', 'questionDock', 'connectionPill']) {
+        const element = document.getElementById(id);
+        if (element) stateObserver.observe(element, { attributes: true, attributeFilter: ['hidden', 'class', 'aria-haspopup'], childList: true, characterData: id === 'connectionPill', subtree: id !== 'permissionDock' });
+      }
     }
-    root.addEventListener('beforeunload', () => { generation++; root.clearTimeout?.(loadDeadline); view?.dispose(); analyser = null; });
+    root.addEventListener('beforeunload', () => { generation++; root.clearTimeout?.(loadDeadline); clearTransient(); view?.dispose(); analyser = null; });
     refresh(); if (enabled) void show(true, loadScene);
   }
-  root.SeneschalAres = { init, setState, setAnalyser };
+  root.SeneschalAres = { init, setState, setAnalyser, statusSnapshot, statusLabel, motionStyle: () => motionStyle };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => init(), { once: true }); else init();
 })(window);

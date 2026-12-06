@@ -157,7 +157,18 @@
     voiceTurn: null,
     voiceSpeaking: false,
     voiceMicMuted: false,
-    voiceSpeakerMuted: false,
+    voiceSpeakerMuted: storage.get("seneschal-speaker-muted", false) === true,
+    typedVoiceTurn: null,
+    typedVoiceStage: "",
+    typedVoiceFeedback: "",
+    typedVoiceProvider: storage.get("seneschal-typed-voice-provider", storage.get("seneschal-typed-voice-nvidia", false) === true ? "nvidia" : "local") === "nvidia" ? "nvidia" : "local",
+    typedVoiceCloudEnabled: storage.get("seneschal-typed-voice-nvidia", false) === true,
+    typedVoiceAvailability: "unknown",
+    approvalVoiceAlerts: storage.get('seneschal-approval-voice-alerts', false) === true,
+    approvalVoiceCloudEnabled: storage.get('seneschal-approval-voice-nvidia', false) === true,
+    approvalAnnouncing: false,
+    approvalVoiceTurn: null,
+    approvalVoiceFeedback: '',
     lastSpokenMessageID: "",
     instructionData: null,
     instructionTab: "persona",
@@ -308,7 +319,11 @@
     if (session.id && session.id === state.agentBoard.architectSessionID) return true;
     return state.agentBoard.agents.some((agent) => agent.sessionID && agent.sessionID === session.id && !agent.imported);
   }
-  function ordinarySessions() { return state.sessions.filter((session) => !isBoardSession(session)); }
+  function isUnattendedSession(session) {
+    return /^\[Unattended docs\] doc_[a-f0-9]{32}$/.test(session?.title || '') && typeof session.directory === 'string' && session.directory.endsWith('/unattended-documents/workspace');
+  }
+  function isUnattendedSessionID(id) { return (state.sessions || []).some(session => session.id === id && isUnattendedSession(session)); }
+  function ordinarySessions() { return state.sessions.filter((session) => !isBoardSession(session) && !isUnattendedSession(session)); }
   function selectedModel() { return state.models.find((model) => model.value === state.selectedModel) || state.models[0]; }
 
   function modelReference(session) {
@@ -969,7 +984,7 @@
   }
 
   function directories() {
-    const list = [state.currentDirectory, state.path?.directory, ...state.customDirectories, ...state.sessions.map(sessionProject)].filter(Boolean);
+    const list = [state.currentDirectory, state.path?.directory, ...state.customDirectories, ...state.sessions.filter(session => !isUnattendedSession(session)).map(sessionProject)].filter(Boolean);
     return [...new Set(list)].filter((directory) => !state.excludedProjects.has(directory));
   }
 
@@ -1089,10 +1104,11 @@
   }
 
   function mergePermissionSnapshot(latest = [], session = selectedSession()) {
-    latest = latest.filter(permission => state.permissionReplies?.get(permission.id)?.status !== "resolved");
+    latest = latest.filter(permission => !isUnattendedSessionID(permission.sessionID) && state.permissionReplies?.get(permission.id)?.status !== "resolved");
     const latestByID = new Map(latest.map((permission) => [permission.id, permission]));
     const merged = [...latest];
     for (const permission of state.permissions) {
+      if (isUnattendedSessionID(permission.sessionID)) continue;
       if (state.permissionReplies?.get(permission.id)?.status === "resolved") continue;
       if (latestByID.has(permission.id)) { state.permissionMisses[permission.id] = 0; continue; }
       const belongsHere = !session || !permission.sessionID || permission.sessionID === session.id;
@@ -1441,21 +1457,47 @@
     return labels[name] || name.split(/[-_]/).map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(" ");
   }
 
+  // Describe explicit reported entries only. Do not interpret wildcard order,
+  // shorthand permission schemas, role defaults or saved conversation overrides.
+  function configuredApprovalEntry(config, agent, key) {
+    const record = value => Boolean(value && typeof value === "object" && !Array.isArray(value));
+    if (!record(config)) return "Unknown";
+    const general = config.permission, specific = config.agent?.[agent]?.permission;
+    if ((general != null && !record(general)) || (specific != null && !record(specific))) return "Unknown";
+    const value = specific?.[key] ?? general?.[key];
+    if (["allow", "ask", "deny"].includes(value)) return value;
+    return record(value) ? "Pattern rules" : "Unknown";
+  }
+
+  // This is a read-only readiness explanation, not a permission evaluator.
+  // In particular, two reported allow entries do not authorize any other tool.
+  function reportedApprovalReadiness(profile, role, edit, bash) {
+    if (profile === "trusted" && (edit !== "allow" || bash !== "allow")) return {
+      level:"warning", message:"Saved Trusted Build differs from the engine's reported entries. The engine may need a restart, or a more specific rule may override the preset."
+    };
+    if (role !== "build") return {
+      level:"warning", message:"The selected role is not standard Build. Its own restrictions can require decisions even when the global Build preset is Trusted."
+    };
+    if (edit === "allow" && bash === "allow") return {
+      level:"reported", message:"The engine reports allow for Build edits and commands here. Other tools, project boundaries and conversation rules can still require approval."
+    };
+    return {
+      level:"warning", message:"The engine does not report both Build edits and commands as allow. Expect approval requests; this is not an unattended-work guarantee."
+    };
+  }
+
   function renderInspector() {
-    const permission = state.config?.permission || {};
     if (state.selectedAgent === "chat") {
       const denied = ["read", "edit", "bash", "external directory", "webfetch", "websearch", "browser", "blender"];
       els.policyList.innerHTML = denied.map((name) => `<div class="policy-row deny"><i></i><span>${name}</span><strong>OFF</strong></div>`).join("");
       els.toolGrid.innerHTML = '<div class="empty-rail">Chat mode has no active tools.</div>';
       els.toolCount.textContent = "0";
     } else {
-      const agentPermission = state.config?.agent?.[state.selectedAgent]?.permission || {};
       const preferred = ["read", "edit", "bash", "external_directory", "webfetch", "websearch", "playwright_*", "blender_*"];
-      const rules = preferred.filter((key) => agentPermission[key] ?? permission[key]).map((key) => {
-        const value = agentPermission[key] ?? permission[key];
-        return [key, typeof value === "object" ? (key === "read" ? "allow*" : "rules") : value];
-      });
-      els.policyList.innerHTML = rules.length ? rules.map(([name, action]) => `<div class="policy-row ${escapeHTML(action.replace("*", ""))}"><i></i><span>${escapeHTML(name.replaceAll("_", " "))}</span><strong>${escapeHTML(action)}</strong></div>`).join("") : '<div class="empty-rail">Policy will appear when a project is selected.</div>';
+      const actualDirectory = selectedSession()?.directory || state.currentDirectory;
+      const rules = actualDirectory && state.configDirectory === actualDirectory ? preferred.map(key => [key, configuredApprovalEntry(state.config, state.selectedAgent, key)]) : [];
+      const t = value => window.SeneschalI18n?.t?.(value) || value;
+      els.policyList.innerHTML = rules.length ? `<div class="empty-rail">${escapeHTML(t("Reported configuration entries; actual approvals may differ."))}</div>` + rules.map(([name, action]) => `<div class="policy-row ${["allow", "deny"].includes(action) ? action : "ask"}"><i></i><span>${escapeHTML(name.replaceAll("_", " "))}</span><strong>${escapeHTML(t(action))}</strong></div>`).join("") : '<div class="empty-rail">Current project permission configuration is unavailable.</div>';
       const toolNames = state.tools.filter((tool) => tool && tool !== "invalid").slice(0, 10);
       els.toolGrid.innerHTML = toolNames.map((tool) => `<div class="tool-chip" title="${escapeHTML(tool)}"><i></i><span>${escapeHTML(tool)}</span></div>`).join("");
       els.toolCount.textContent = String(state.tools.filter((tool) => tool !== "invalid").length);
@@ -3002,6 +3044,7 @@
   async function rerunUserMessage(message, text, files) {
     const session = selectedSession();
     if (!session) return;
+    prepareTypedVoicePlayback();
     try {
       toast("Returning to the selected message…");
       await api(`/session/${encodeURIComponent(session.id)}/revert`, { directory: session.directory, method: "POST", body: { messageID: message.info.id } });
@@ -3010,7 +3053,7 @@
       state.attachments = files;
       renderAttachments();
       toast("Generating a fresh response…");
-      await sendPrompt(text);
+      await sendPrompt(text, { typed: true });
     } catch (error) {
       toast(`Could not retry that message: ${error.message}`, "error");
       await refreshMessages();
@@ -3057,8 +3100,9 @@
   }
 
   function renderPermissions() {
+    if (state.approvalVoiceTurn && !state.permissions.some(item => item.id === state.approvalVoiceTurn.permissionID)) cancelApprovalAnnouncement();
     const hadFocus = els.permissionDock.contains(document.activeElement);
-    const pending = state.permissions.filter(item => state.permissionReplies.get(item.id)?.status !== "resolved");
+    const pending = state.permissions.filter(item => !isUnattendedSessionID(item.sessionID) && state.permissionReplies.get(item.id)?.status !== "resolved");
     if (typeof syncCompactPermissionBadge === "function") syncCompactPermissionBadge(pending);
     const permission = pending.find((item) => !state.currentSessionID || item.sessionID === state.currentSessionID) || pending[0];
     els.permissionDock.hidden = !permission;
@@ -3118,6 +3162,7 @@
   }
 
   function renderAll() {
+    if (state.typedVoiceTurn && (state.typedVoiceTurn.sessionID !== state.currentSessionID || state.typedVoiceTurn.directory !== selectedSession()?.directory)) cancelTypedReply();
     const jumpHeader = $(".composer-top-actions");
     if (els.resumeFollow.parentElement !== jumpHeader) {
       jumpHeader.prepend(els.resumeFollow);
@@ -3167,7 +3212,8 @@
       api("/session/status", { directory: dir }), api("/mcp", { directory: dir }), api("/command", { directory: dir })
     ]);
     if (requestID !== state.directoryRefreshID || sessionID !== state.currentSessionID || dir !== (selectedSession()?.directory || state.currentDirectory)) return;
-    if (results[0].status === "fulfilled") state.config = results[0].value;
+    if (results[0].status === "fulfilled" && results[0].value && typeof results[0].value === "object" && !Array.isArray(results[0].value)) { state.config = results[0].value; state.configDirectory = dir; }
+    else { state.config = {}; state.configDirectory = null; }
     if (results[1].status === "fulfilled") state.agents = results[1].value;
     if (results[2].status === "fulfilled") state.tools = results[2].value;
     if (results[3].status === "fulfilled") state.permissions = mergePermissionSnapshot(results[3].value, selectedSession());
@@ -3181,6 +3227,7 @@
 
   async function switchDirectory(directory) {
     if (!directory || directory === state.currentDirectory) return;
+    cancelTypedReply();
     state.currentDirectory = directory;
     state.showArchivedSessions = false;
     storage.set("atelier-directory", directory);
@@ -3199,6 +3246,11 @@
 
   async function selectSession(id) {
     if (!id || id === state.currentSessionID) return;
+    if (isUnattendedSession(state.sessions.find(session => session.id === id))) {
+      toast('Open Unattended docs to review this separate document task.');
+      return;
+    }
+    cancelTypedReply();
     if (state.conversationMode) stopConversationMode(false);
     const previous = selectedSession();
     const previousStillRunning = previous && ["busy", "retry"].includes(sessionStatus(previous.id));
@@ -3221,6 +3273,7 @@
 
   async function newSession(focus = true) {
     if (!state.currentDirectory) { openProjectDialog(); return null; }
+    cancelTypedReply();
     try {
       const session = await api("/session", { method: "POST", body: { title: "New Seneschal session" } });
       state.sessions.unshift(session);
@@ -3268,7 +3321,7 @@
     updateConversationClearance();
   }
 
-  async function submitSessionInput(sessionID, directory, body, onReady = () => {}, route = "prompt_async", externalSignal, memoryInput) {
+  async function submitSessionInput(sessionID, directory, body, onReady = () => {}, route = "prompt_async", externalSignal, memoryInput, dispatchOptions = {}) {
     if (state.promptSubmissions.has(sessionID)) throw new Error("This conversation is already submitting a request. Wait before sending again.");
     if (Object.values(body.tools || {}).some(value => value !== false)) throw new Error("Tool approvals cannot be granted by a prompt.");
     state.promptSubmissions.add(sessionID);
@@ -3291,6 +3344,16 @@
     }
     try {
       const session = await request(endpoint);
+      if (/^\[Unattended docs\] doc_[a-f0-9]{32}$/.test(session?.title || '') && typeof session.directory === 'string' && session.directory.endsWith('/unattended-documents/workspace')) throw new Error("This separate document task is managed only from Unattended docs. Nothing was sent.");
+      if (dispatchOptions.desktopVoice) {
+        // A minimized page cannot request confirmations or silently choose a
+        // different conversation. Only the exact ordinary target may receive
+        // this explicit voice turn, and only while it is idle.
+        if (session?.id !== sessionID || session.directory !== directory || session.parentID != null || /^(?:Creator\s*[·:]|\[(?:Board|Board Architect|Unattended docs)\])/i.test(String(session.title || ''))) throw new Error("The desktop Talk conversation changed. Nothing was sent.");
+        const [statuses, permissions] = await Promise.all([request('/session/status'), request('/permission')]);
+        const active = statuses?.[sessionID];
+        if (!statuses || typeof statuses !== 'object' || Array.isArray(statuses) || (active !== undefined && (typeof active === 'string' ? active : active?.type || active?.status) !== 'idle') || !Array.isArray(permissions) || permissions.some(item => !item.sessionID || item.sessionID === sessionID)) throw new Error("The conversation is busy or awaiting approval. Nothing was sent.");
+      }
       const current = session.permission ?? [];
       if (!Array.isArray(current)) throw new Error("Conversation permissions could not be checked. Nothing was sent.");
       const desired = Object.entries(body.tools || {}).map(([permission]) => ({ permission, action: "deny", pattern: "*" }));
@@ -3299,6 +3362,7 @@
       if (current.length && !alreadyInheriting && !sameToolRules(current, desired)) {
         if (generatedToolRules(current)) {
           if (route !== "prompt_async") throw new Error("Send a normal message to restore this conversation's tool permissions before running a command, or use a new session. Nothing was sent.");
+          if (dispatchOptions.desktopVoice) throw new Error("Review this conversation's saved tool overrides in Seneschal before using desktop Talk. Nothing was sent.");
           const notice = "This conversation has saved tool overrides from an earlier request. Use the configured permission policy for this message instead? This replaces its earlier tool overrides when the message is submitted, keeps its messages and files, and does not change other conversations. Cancel sends nothing.";
           const agreed = window.confirm(window.SeneschalI18n?.t(notice) || notice);
           if (!agreed) throw new Error("Nothing was sent. Start a new session or restore this conversation's tool permissions when ready.");
@@ -3317,12 +3381,17 @@
           throw new Error("This conversation has custom permission rules. Use a new session for restricted tool mode so those rules are not overwritten.");
         }
       }
+      // Reconfirm the live relay after the asynchronous engine preflight,
+      // immediately before dispatch. A minimized page's periodic poll may
+      // be throttled; explicit native Stop still prevents this pending send.
+      if (dispatchOptions.desktopVoice && (!(await dispatchOptions.reconfirm?.()) || !dispatchOptions.guard?.())) throw new Error("Desktop Talk was stopped or the conversation changed. Nothing was sent.");
       onReady();
       // No retries: an uncertain response must never submit the prompt twice.
       try {
         if(memoryInput && route==="prompt_async") {
-          const result=await request('/workspace/memory/send',{managedMemory:true,method:'POST',body:{sessionId:sessionID,directory,body,authoredText:memoryInput.authoredText}});
+          const result=await request('/workspace/memory/send',{managedMemory:true,method:'POST',body:{sessionId:sessionID,directory,body,authoredText:memoryInput.authoredText,...(memoryInput.referenceScopeId?{referenceScopeId:memoryInput.referenceScopeId}:{})}});
           window.SeneschalMemory?.setUsed(result);
+          if(result?.referenceUsed) window.SeneschalTaskReferences?.onConsumed?.(result.referenceUsed);
           if(result?.note) toast(result.note,'warn');
           return result;
         }
@@ -3370,11 +3439,14 @@
   }
 
   async function sendPrompt(text, options = {}) {
-    if (!options.voice && state.voiceTurn) stopConversationMode(false);
+    const desktopVoice = options.desktopVoiceMessageID;
+    if (desktopVoice && (!/^msg_[0-9a-f]{12}[A-Za-z0-9]{14}$/.test(desktopVoice) || !options.desktopVoiceGuard?.() || !text.trim() || /^\s*\/|@session\[|<referenced-session/i.test(text))) return false;
+    if (!options.voice && (state.voiceTurn || options.typed && state.conversationMode)) stopConversationMode(false);
     if (state.mediaRecorder) { toast("Finish the recording under Voice before sending.", "warn"); return; }
     let clean = text.trim();
     if (!clean && !state.attachments.length) return;
-    if (!state.attachments.length && window.SeneschalMemory && await window.SeneschalMemory.handleCommand(clean)) {
+    if (options.typed) { cancelTypedReply(); prepareTypedVoicePlayback(); }
+    if (!desktopVoice && !state.attachments.length && window.SeneschalMemory && await window.SeneschalMemory.handleCommand(clean)) {
       els.prompt.value=""; autoSizePrompt(); return true;
     }
     const authoredText = clean;
@@ -3404,8 +3476,8 @@
     const commandMatch = !state.attachments.length && clean.match(/^\/([^\s]+)(?:\s+([\s\S]*))?$/);
     const engineCommand = commandMatch && state.openCodeCommands.find((item) => item.name.toLowerCase() === commandMatch[1].toLowerCase());
     if (engineCommand) return runOpenCodeCommand(engineCommand, commandMatch[2] || "", options);
-    clean = await expandSessionReferences(clean);
-    const browserTaskRequested = /(?:playw(?:right|rite)|browser|https?:\/\/|(?:open|visit|inspect|test)\s+(?:the\s+)?(?:page|site|website))/i.test(clean);
+    if (!desktopVoice) clean = await expandSessionReferences(clean);
+    const browserTaskRequested = !desktopVoice && /(?:playw(?:right|rite)|browser|https?:\/\/|(?:open|visit|inspect|test)\s+(?:the\s+)?(?:page|site|website))/i.test(clean);
     if (state.browserRuntime?.available && !state.browserRuntime.visible && browserTaskRequested) {
       try {
         state.browserRuntime.restarting = true; renderBrowser();
@@ -3419,7 +3491,7 @@
     }
     if (state.speechRecognition) state.speechRecognition.stop();
     let session = selectedSession();
-    if (!session) session = await newSession(false);
+    if (!session && !desktopVoice) session = await newSession(false);
     if (!session) return;
     const model = selectedModel();
     if (!model) { toast("Connect a model in OpenCode settings first.", "warn"); return; }
@@ -3437,19 +3509,27 @@
       return { type: "file", mime: type, filename: name, url: data };
     })];
     if (clean) parts.push({ type: "text", text: clean });
-    const managedMemory = Boolean(window.SeneschalMemory && !isBoardSession(session));
+    // Only an explicit ordinary typed Build send may consume a previously
+    // authorized reference scope. The host checks the same exact session/model
+    // and expiry again at dispatch; this never grants any native tool access.
+    const referenceScopeId = window.SeneschalTaskReferences && options.typed && state.selectedAgent === 'build' && !document.body.classList.contains('remote-client') && !isBoardSession(session) && !isUnattendedSession(session)
+      ? window.SeneschalTaskReferences?.scopeForPrompt?.({sessionId:session.id,directory:session.directory,model:{providerID:model.providerID,modelID:model.id},agent:'build'}) || null : null;
+    const managedMemory = Boolean((window.SeneschalMemory && !isBoardSession(session)) || referenceScopeId);
     const voiceMessageID = options.voice ? nextVoiceMessageID() : undefined;
-    const submittedMessageID = voiceMessageID || (managedMemory ? nextVoiceMessageID() : undefined);
+    const submittedMessageID = desktopVoice || voiceMessageID || (managedMemory || options.typed ? nextVoiceMessageID() : undefined);
     const optimistic = { info: { id: submittedMessageID || `local-${Date.now()}`, role: "user", time: { created: Date.now() } }, parts };
     const pendingAttachments = [...state.attachments];
+    let typedTurn;
     setPromptDeliveryStatus();
     try {
+      if (desktopVoice && !options.desktopVoiceGuard?.()) return false;
       const toolOverrides = promptToolRestrictions(state.selectedAgent === "chat" ? "chat" : "build");
       const requestAgent = state.selectedAgent === "chat" ? "build" : state.selectedAgent;
       await submitSessionInput(session.id, session.directory, {
         messageID: submittedMessageID, model: { providerID: model.providerID, modelID: model.id }, variant: state.selectedVariants[model.value] || undefined, tools: toolOverrides, agent: requestAgent, system: runtimeInstructionSystem() || undefined, parts
       }, () => {
         if (options.voice) beginConversationTurn(session, voiceMessageID);
+        else if (options.typed) typedTurn = beginTypedReplyTurn(session, submittedMessageID);
         state.messages.push(optimistic);
         state.userScrolledAway = false;
         state.statuses[session.id] = { type: "busy" };
@@ -3459,22 +3539,26 @@
         renderAttachments(); renderHeader(); renderMessages(true);
         autoSizePrompt(); updateConversationClearance();
         if (window.ResizeObserver && !state.composerObserver) { state.composerObserver = new ResizeObserver(updateConversationClearance); state.composerObserver.observe(els.form); }
-      }, "prompt_async", undefined, managedMemory ? { authoredText:pendingAttachments.length ? '' : authoredText.slice(0,4000) } : undefined);
+      }, "prompt_async", desktopVoice ? options.desktopVoiceSignal : undefined, managedMemory ? { authoredText:pendingAttachments.length ? '' : authoredText.slice(0,4000), referenceScopeId } : undefined, desktopVoice ? {desktopVoice:true,guard:options.desktopVoiceGuard,reconfirm:options.desktopVoiceReconfirm} : undefined);
+      acceptTypedReplyTurn(typedTurn);
       if (browserTaskRequested && state.browserRuntime?.visible) focusBrowserWindowSoon();
       log("prompt.accepted", `${model.providerID}/${model.id}`);
       setTimeout(() => refreshMessages(true), 250);
       return true;
     } catch (error) {
+      if (referenceScopeId) window.SeneschalTaskReferences?.refresh?.();
+      if (typedTurn && state.typedVoiceTurn === typedTurn) cancelTypedReply();
       if (state.messages.includes(optimistic)) {
-        if (!els.prompt.value) els.prompt.value = text;
-        if (!state.attachments.length) state.attachments = pendingAttachments;
+        if (!desktopVoice && !els.prompt.value) els.prompt.value = text;
+        if (!desktopVoice && !state.attachments.length) state.attachments = pendingAttachments;
         renderAttachments(); autoSizePrompt();
-        state.statuses[session.id] = { type: "idle" };
+        if (!desktopVoice || !error.inputMayHaveReachedEngine) state.statuses[session.id] = { type: "idle" };
       }
       state.messages = state.messages.filter((message) => message !== optimistic);
       renderHeader(); renderMessages();
       const notice = error.inputMayHaveReachedEngine ? "Delivery could not be confirmed. Check this conversation before sending again; the engine may already be working." : `Message was not sent: ${error.message}`;
       setPromptDeliveryStatus(notice); toast(notice, "error");
+      if (desktopVoice) options.desktopVoiceFailure?.(error.inputMayHaveReachedEngine ? 'send-failed' : 'preflight-needed');
       if (options.voice && state.conversationMode) failConversationVoice(notice);
       return false;
     }
@@ -3507,19 +3591,22 @@
     const model = selectedModel();
     if (!session || !model) { toast("Choose a project and model first.", "warn"); return false; }
     const draft = els.prompt.value;
-    const voiceMessageID = options.voice ? nextVoiceMessageID() : undefined;
+    const voiceMessageID = options.voice || options.typed ? nextVoiceMessageID() : undefined;
     setPromptDeliveryStatus();
-    let submitted = false;
+    let submitted = false, typedTurn;
     try {
       await submitSessionInput(session.id, session.directory, { messageID: voiceMessageID, command: command.name, arguments: argumentsText, agent: state.selectedAgent, model: `${model.providerID}/${model.id}` }, () => {
         if (options.voice) beginConversationTurn(session, voiceMessageID);
+        else if (options.typed) typedTurn = beginTypedReplyTurn(session, voiceMessageID);
         submitted = true;
         state.statuses[session.id] = { type: "busy" };
         els.prompt.value = ""; autoSizePrompt(); renderHeader(); renderMessages(true);
       }, "command");
+      acceptTypedReplyTurn(typedTurn);
       await refreshMessages(true);
       return true;
     } catch (error) {
+      if (typedTurn && state.typedVoiceTurn === typedTurn) cancelTypedReply();
       if (submitted) { state.statuses[session.id] = { type: "idle" }; if (!els.prompt.value) els.prompt.value = draft; autoSizePrompt(); }
       renderHeader();
       const notice = error.inputMayHaveReachedEngine ? "Command delivery could not be confirmed. Check this conversation before trying again; it may already be running." : `Command /${command.name} failed: ${error.message}`;
@@ -3533,6 +3620,7 @@
     const session = selectedSession();
     if (!session) return;
     if (state.voiceTurn?.sessionID === session.id) stopConversationMode(false);
+    if (state.typedVoiceTurn?.sessionID === session.id) cancelTypedReply();
     try {
       await api(`/session/${encodeURIComponent(session.id)}/abort`, { directory: session.directory, method: "POST" });
       state.statuses[session.id] = { type: "idle" };
@@ -3844,12 +3932,14 @@
       window.dispatchEvent(new CustomEvent('seneschal-activity', { detail: payload }));
       log(payload.type || "event", payload.properties?.sessionID || payload.id || "");
       const properties = payload.properties || {};
+      if (state.typedVoiceTurn && properties.sessionID === state.typedVoiceTurn.sessionID && payload.type === "session.idle") void checkTypedReply();
       if (payload.type === "session.status") {
         state.statuses[properties.sessionID] = properties.status;
         renderSessions(); renderHeader(); renderMessages(true);
         const nowIdle = sessionStatus(properties.sessionID) === "idle";
         reconcileAgentBoardStatuses(state.statuses).catch(() => null);
         if (state.conversationMode && state.voiceAwaitingResponse && properties.sessionID === state.voiceTurn?.sessionID && nowIdle) void checkConversationReply();
+        if (state.typedVoiceTurn && properties.sessionID === state.typedVoiceTurn.sessionID && nowIdle) void checkTypedReply();
       } else if (payload.type === "session.created") {
         if (!state.sessions.some((session) => session.id === properties.info?.id)) state.sessions.push(normalizeSession(properties.info));
         renderProjects(); renderSessions();
@@ -3858,18 +3948,24 @@
         if (index >= 0) state.sessions[index] = normalizeSession(properties.info); else state.sessions.push(normalizeSession(properties.info));
         renderSessions(); renderHeader(); renderUsage();
       } else if (payload.type === "session.deleted") {
+        if (state.typedVoiceTurn?.sessionID === properties.info?.id) cancelTypedReply();
         state.sessions = state.sessions.filter((session) => session.id !== properties.info?.id);
         renderSessions();
       } else if (["message.updated", "message.part.updated", "message.part.removed"].includes(payload.type)) {
         const sessionID = properties.info?.sessionID || properties.part?.sessionID || properties.sessionID;
+        if (state.typedVoiceTurn && sessionID === state.typedVoiceTurn.sessionID && properties.info?.role === "user" &&
+            properties.info.id !== state.typedVoiceTurn.messageID && Number(properties.info.time?.created || 0) >= state.typedVoiceTurn.started) cancelTypedReply();
         if (payload.type === "message.part.updated" && properties.part) updateBoardActivityFromPart(properties.part);
         if (!sessionID || sessionID === state.currentSessionID) scheduleMessageRefresh(true);
       } else if (payload.type === "permission.asked" || payload.type === "permission.updated") {
         const permission = properties;
+        // A separate document job never authorizes tools. Its host task runner
+        // handles unexpected tool activity; do not offer ordinary approval UI.
+        if (isUnattendedSessionID(permission.sessionID)) return;
         if (state.permissionReplies.get(permission.id)?.status === "resolved") return;
         state.permissionMisses[permission.id] = 0;
         const index = state.permissions.findIndex((item) => item.id === permission.id);
-        if (index >= 0) state.permissions[index] = permission; else { state.permissions.push(permission); maybeAnnounceApproval(); }
+        if (index >= 0) state.permissions[index] = permission; else { state.permissions.push(permission); void maybeAnnounceApproval(permission); }
         renderPermissions();
         toast("Approval required — review the request above the message box.", "warn");
       } else if (payload.type === "permission.replied") {
@@ -3877,6 +3973,7 @@
         completePermissionReply(requestID);
         renderPermissions();
       } else if (payload.type === "session.error") {
+        if (state.typedVoiceTurn?.sessionID === properties.sessionID) cancelTypedReply();
         let detail = properties.error?.data?.message || properties.error?.message || "The active model returned an error.";
         const boardWorker = state.agentBoard.agents.find((agent) => agent.sessionID === properties.sessionID && agent.status === "running");
         if (boardWorker) { boardWorker.status = "failed"; boardWorker.error = detail; boardWorker.completedAt = Date.now(); scheduleAgentBoardSave(); renderAgentBoard(); scheduleReadyBoardAgents(); }
@@ -3916,6 +4013,7 @@
     state.permissionReplies.set(requestID, { status: "resolved" });
     delete state.permissionMisses[requestID];
     state.permissions = state.permissions.filter(item => item.id !== requestID);
+    if (state.approvalVoiceTurn?.permissionID === requestID) cancelApprovalAnnouncement();
     // Keep a bounded tombstone cache so late snapshots cannot restore answered prompts.
     if (state.permissionReplies.size > 256) {
       for (const [id, action] of state.permissionReplies) {
@@ -3923,22 +4021,6 @@
         if (id !== requestID && action.status === "resolved") state.permissionReplies.delete(id);
       }
     }
-  }
-
-  function maybeAnnounceApproval() {
-    if(!storage.get('seneschal-approval-voice-alerts',false) || state.voiceSpeakerMuted || state.conversationMode || state.voiceSpeaking || state.speechRecognition || state.mediaRecorder || !window.speechSynthesis || window.speechSynthesis.speaking || window.speechSynthesis.pending) return;
-    try {
-      const locale=document.documentElement.lang==='fa'?'fa':'en';
-      const voice=window.speechSynthesis.getVoices().find(item=>item.localService===true && String(item.lang).toLowerCase().startsWith(locale));
-      if(!voice) return; // Never switch to a cloud speech provider for this alert.
-      const utterance=new SpeechSynthesisUtterance(locale==='fa'?'یک درخواست مجوز منتظر شماست.':'An approval is waiting for your review.');
-      utterance.voice=voice; utterance.lang=voice.lang; utterance.rate=0.95;
-      state.approvalAnnouncing=true;
-      window.SeneschalAres?.setState('Speaking');
-      const finish=()=>{state.approvalAnnouncing=false;if(!state.conversationMode)window.SeneschalAres?.setState('Idle');};
-      utterance.onend=finish;utterance.onerror=finish;
-      window.speechSynthesis.speak(utterance);
-    } catch {state.approvalAnnouncing=false;}
   }
 
   async function checkPermissionReply(permission) {
@@ -3963,6 +4045,7 @@
   }
 
   async function replyPermission(permission, reply) {
+    if (isUnattendedSessionID(permission.sessionID)) return;
     if (!["once", "always", "reject"].includes(reply) || state.permissionReplies.has(permission.id)) return;
     if (!state.permissions.some(item => item.id === permission.id && item.sessionID === permission.sessionID)) return;
     const permissionDirectory = state.sessions.find((session) => session.id === permission.sessionID)?.directory || state.currentDirectory;
@@ -4023,7 +4106,7 @@
   function setTalkState(stage = "") {
     if (!els.talk) return;
     const active = state.conversationMode;
-    try { if (typeof window !== 'undefined') window.SeneschalAres?.setState(active ? (stage || 'Ready') : 'Idle'); } catch { /* Decorative graphics must never interrupt Talk. */ }
+    try { if (typeof window !== 'undefined') window.SeneschalAres?.setState(active ? (stage || 'Ready') : state.typedVoiceStage || 'Idle'); } catch { /* Decorative graphics must never interrupt speech. */ }
     els.talk.classList.toggle("active", active);
     els.talk.classList.toggle("speaking", active && stage === "Speaking");
     els.talk.setAttribute("aria-pressed", String(active));
@@ -4036,9 +4119,10 @@
     renderVoiceControl();
   }
 
-  function cleanSpeechText(value = "") {
+  function cleanSpeechText(value = "", maximum = 6000) {
     return String(value)
       .replace(/```[\s\S]*?```/g, " Code block omitted. ")
+      .replace(/~~~[\s\S]*?~~~/g, " Code block omitted. ")
       .replace(/`([^`]+)`/g, "$1")
       .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
       .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
@@ -4047,7 +4131,363 @@
       .replace(/[*_~>]/g, "")
       .replace(/\s+/g, " ")
       .trim()
-      .slice(0, 6000);
+      .slice(0, maximum);
+  }
+
+  // Read only the final reply to an explicitly submitted turn from this page.
+  // The pending identity is intentionally memory-only: refreshing, switching
+  // conversations, muting or starting Talk never replays old answers.
+  function typedReplyProvider() {
+    return state.typedVoiceProvider === "nvidia" ? "nvidia" : "local";
+  }
+
+  function approvalVoiceRouteLabel() {
+    if (!state.approvalVoiceAlerts) return 'Voice approval alerts are off.';
+    if (state.voiceSpeakerMuted) return 'Speaker off. Approval alerts stay on screen.';
+    if (typedReplyProvider() === 'nvidia' && !state.approvalVoiceCloudEnabled) return 'Approval alerts are silent until you accept separate NVIDIA alert consent. No Browser voice is used.';
+    if (state.approvalVoiceFeedback) return state.approvalVoiceFeedback;
+    return typedReplyProvider() === 'nvidia' ? 'Approval alerts use NVIDIA English speech only. No Browser fallback.' : 'Approval alerts use Browser device-local speech only.';
+  }
+
+  function setApprovalVoiceFeedback(message) {
+    state.approvalVoiceFeedback = message;
+    renderVoiceMuteControls();
+  }
+
+  function approvalAnnouncementCurrent(turn) {
+    return Boolean(turn && state.approvalVoiceTurn === turn && state.approvalVoiceAlerts && !state.voiceSpeakerMuted && turn.provider === typedReplyProvider() &&
+      (turn.provider !== 'nvidia' || state.approvalVoiceCloudEnabled) && !state.conversationMode && !state.voiceSpeaking && !state.typedVoiceStage && !state.typedVoiceTurn?.playing &&
+      !state.speechRecognition && !state.mediaRecorder && !state.mediaCapturePending && !state.conversationRecognition && state.permissions?.some(item => item.id === turn.permissionID));
+  }
+
+  function endApprovalAnnouncement(turn, feedback = '', stop = false) {
+    if (!turn || state.approvalVoiceTurn !== turn) return;
+    // Invalidate ownership before cancel: callbacks cannot stop newer narration.
+    state.approvalVoiceTurn = null; state.approvalAnnouncing = false;
+    clearTimeout(turn.timer);
+    if (stop) try {
+      if (turn.playing === 'nvidia') window.SeneschalNvidiaVoice?.cancelSpeech?.();
+      if (turn.playing === 'local') window.speechSynthesis?.cancel();
+    } catch {}
+    if (!state.conversationMode && !state.typedVoiceStage) window.SeneschalAres?.setState('Idle');
+    setApprovalVoiceFeedback(feedback);
+  }
+
+  function cancelApprovalAnnouncement() {
+    endApprovalAnnouncement(state.approvalVoiceTurn, '', true);
+  }
+
+  function setApprovalVoiceAlerts(enabled) {
+    state.approvalVoiceAlerts = Boolean(enabled);
+    if (!state.approvalVoiceAlerts) cancelApprovalAnnouncement();
+    state.approvalVoiceFeedback = '';
+    try { storage.set('seneschal-approval-voice-alerts', state.approvalVoiceAlerts); } catch {}
+    renderVoiceMuteControls();
+    if (state.approvalVoiceAlerts) prepareTypedVoicePlayback();
+  }
+
+  function setApprovalCloudConsent(enabled) {
+    cancelApprovalAnnouncement(); state.approvalVoiceFeedback = '';
+    state.approvalVoiceCloudEnabled = typedReplyProvider() === 'nvidia' && Boolean(enabled) && Boolean(window.SeneschalNvidiaVoice?.readyApproval);
+    try { storage.set('seneschal-approval-voice-nvidia', state.approvalVoiceCloudEnabled); } catch {}
+    renderVoiceMuteControls();
+    if (state.approvalVoiceCloudEnabled) prepareTypedVoicePlayback();
+  }
+
+  async function maybeAnnounceApproval(permission) {
+    if (!permission?.id || !state.approvalVoiceAlerts || state.approvalVoiceTurn || state.voiceSpeakerMuted || state.conversationMode || state.voiceSpeaking || state.typedVoiceStage || state.typedVoiceTurn?.playing || state.speechRecognition || state.mediaRecorder || state.mediaCapturePending || state.conversationRecognition || window.speechSynthesis?.speaking || window.speechSynthesis?.pending) return;
+    const provider = typedReplyProvider();
+    if (provider === 'nvidia' && !state.approvalVoiceCloudEnabled) { setApprovalVoiceFeedback(''); return; }
+    const turn = { permissionID: permission.id, provider, playing: '', timer: null };
+    state.approvalVoiceTurn = turn; state.approvalAnnouncing = true;
+    const current = () => approvalAnnouncementCurrent(turn);
+    const finish = message => endApprovalAnnouncement(turn, message);
+    const failed = () => endApprovalAnnouncement(turn, provider === 'nvidia' ? 'NVIDIA approval speech failed. No Browser voice was used.' : 'Approval speech is unavailable on this device. The alert stays on screen.', true);
+    turn.timer = setTimeout(failed, 45000);
+    try {
+      if (provider === 'nvidia') {
+        if (state.typedVoiceAvailability !== 'configured') await refreshTypedVoiceAvailability();
+        if (!current()) { endApprovalAnnouncement(turn); return; }
+        if (state.typedVoiceAvailability !== 'configured' || !window.SeneschalNvidiaVoice?.readyApproval?.() || !window.SeneschalNvidiaVoice?.speakApproval) { failed(); return; }
+        turn.playing = 'nvidia';
+        // Only a fixed generic phrase is sent; never permission details or chat.
+        void window.SeneschalNvidiaVoice.speakApproval({
+          onState(stage) { if (current()) { window.SeneschalAres?.setState(stage); setApprovalVoiceFeedback(stage === 'Speaking' ? 'Announcing approval with NVIDIA.' : 'Preparing NVIDIA approval speech…'); } },
+          onEnd() { if (current()) finish('Last approval alert: NVIDIA English speech.'); else endApprovalAnnouncement(turn); },
+          onError: failed
+        });
+        return;
+      }
+      const locale = document.documentElement?.lang === 'fa' ? 'fa' : 'en';
+      const voice = window.speechSynthesis?.getVoices().find(item => item.localService === true && String(item.lang).toLowerCase().startsWith(locale));
+      if (!current() || !voice || !window.SpeechSynthesisUtterance) { failed(); return; }
+      const utterance = new window.SpeechSynthesisUtterance(locale === 'fa' ? 'یک درخواست مجوز منتظر شماست.' : 'An approval is waiting for your review.');
+      utterance.voice = voice; utterance.lang = voice.lang; utterance.rate = 0.95;
+      turn.playing = 'local';
+      utterance.onstart = () => { if (current()) { window.SeneschalAres?.setState('Speaking'); setApprovalVoiceFeedback('Announcing approval with Browser device-local speech.'); } };
+      utterance.onend = () => { if (current()) finish('Last approval alert: Browser device-local speech.'); else endApprovalAnnouncement(turn); };
+      utterance.onerror = failed;
+      window.speechSynthesis.speak(utterance);
+    } catch { failed(); }
+  }
+
+  let typedVoiceAvailabilityCheck = null;
+  function typedVoiceAvailabilityLabel() {
+    if (!window.SeneschalNvidiaVoice?.checkTypedConfiguration) return "NVIDIA reply voice is unavailable in this app version. Restart or update Seneschal.";
+    switch (state.typedVoiceAvailability) {
+      case "configured": return state.typedVoiceCloudEnabled ? "NVIDIA is configured. New typed replies use cloud speech; trial access is checked during playback." : "NVIDIA is configured. Accept typed-reply consent to enable its narration.";
+      case "unconfigured": return "NVIDIA voice is not configured on this PC. Connect NVIDIA in Providers, then recheck voice setup.";
+      case "host": return "The running host has not loaded NVIDIA voice. Restart Seneschal after finishing active tasks.";
+      case "connection": return "Could not check NVIDIA voice setup. Reconnect and recheck; no alternate voice will be used.";
+      default: return "Checking NVIDIA voice setup…";
+    }
+  }
+
+  function refreshTypedVoiceAvailability() {
+    if (typedVoiceAvailabilityCheck) return typedVoiceAvailabilityCheck;
+    if (!window.SeneschalNvidiaVoice?.checkTypedConfiguration) {
+      state.typedVoiceAvailability = "host"; renderVoiceMuteControls(); return Promise.resolve();
+    }
+    state.typedVoiceAvailability = "checking"; renderVoiceMuteControls();
+    typedVoiceAvailabilityCheck = Promise.resolve().then(() => window.SeneschalNvidiaVoice.checkTypedConfiguration()).then(result => {
+      state.typedVoiceAvailability = ["configured", "unconfigured", "host", "connection"].includes(result) ? result : "connection";
+    }).catch(() => { state.typedVoiceAvailability = "connection"; }).finally(() => {
+      typedVoiceAvailabilityCheck = null; renderVoiceMuteControls();
+    });
+    return typedVoiceAvailabilityCheck;
+  }
+
+  function typedCloudBlockReason() {
+    if (!state.typedVoiceCloudEnabled) return "NVIDIA narration needs your typed-reply consent. No alternative voice will be used.";
+    if (state.typedVoiceAvailability !== "configured") return typedVoiceAvailabilityLabel();
+    if (!window.SeneschalNvidiaVoice?.readyTyped?.()) return "NVIDIA spoken replies are unavailable. Review typed-reply consent; no alternative voice was used.";
+    return "";
+  }
+
+  function setTypedVoiceProvider(value) {
+    const next = value === "nvidia" ? "nvidia" : "local";
+    if (next !== typedReplyProvider()) {
+      cancelTypedReply(); cancelApprovalAnnouncement(); state.typedVoiceFeedback = ""; state.approvalVoiceFeedback = '';
+      state.typedVoiceProvider = next;
+      // Choosing device-local again withdraws authorization for future cloud work.
+      if (next === "local") { state.typedVoiceCloudEnabled = false; state.approvalVoiceCloudEnabled = false; }
+      try { storage.set("seneschal-typed-voice-provider", next); storage.set("seneschal-typed-voice-nvidia", state.typedVoiceCloudEnabled); storage.set('seneschal-approval-voice-nvidia', state.approvalVoiceCloudEnabled); } catch {}
+    }
+    renderVoiceMuteControls();
+    if (next === "nvidia") void refreshTypedVoiceAvailability();
+  }
+
+  function setTypedCloudConsent(value) {
+    cancelTypedReply(); state.typedVoiceFeedback = "";
+    state.typedVoiceCloudEnabled = typedReplyProvider() === "nvidia" && Boolean(value) && Boolean(window.SeneschalNvidiaVoice?.readyTyped);
+    try { storage.set("seneschal-typed-voice-nvidia", state.typedVoiceCloudEnabled); } catch {}
+    renderVoiceMuteControls();
+    if (state.typedVoiceCloudEnabled) prepareTypedVoicePlayback();
+  }
+
+  function prepareTypedVoicePlayback() {
+    if (state.voiceSpeakerMuted) return;
+    if (typedReplyProvider() === "nvidia") {
+      // Prime playback in the submit gesture. This opens no microphone and
+      // sends no data; browsers may otherwise deny delayed AudioContext start.
+      if (state.typedVoiceCloudEnabled && window.SeneschalNvidiaVoice?.readyTyped?.()) {
+        void window.SeneschalNvidiaVoice.prepareTypedPlayback?.().catch(() => {});
+        if (state.typedVoiceAvailability !== "configured") void refreshTypedVoiceAvailability();
+      }
+      if (state.approvalVoiceAlerts && state.approvalVoiceCloudEnabled && window.SeneschalNvidiaVoice?.readyApproval?.()) {
+        void window.SeneschalNvidiaVoice.prepareApprovalPlayback?.().catch(() => {});
+        if (state.typedVoiceAvailability !== 'configured') void refreshTypedVoiceAvailability();
+      }
+    } else {
+      try { window.speechSynthesis?.getVoices(); } catch {}
+    }
+  }
+
+  function typedReplyCurrent(turn) {
+    return Boolean(turn && state.typedVoiceTurn === turn && turn.sessionID === state.currentSessionID &&
+      turn.directory === selectedSession()?.directory && turn.provider === typedReplyProvider() && (turn.provider !== "nvidia" || state.typedVoiceCloudEnabled) && !state.voiceSpeakerMuted && !state.conversationMode &&
+      !state.speechRecognition && !state.mediaRecorder && !state.conversationRecognition);
+  }
+
+  function setTypedVoiceStage(stage = "", feedback = "") {
+    state.typedVoiceStage = stage;
+    state.typedVoiceFeedback = feedback;
+    if (!state.conversationMode && !state.approvalAnnouncing) {
+      try { window.SeneschalAres?.setState(stage || "Idle"); } catch {}
+    }
+    renderVoiceMuteControls();
+  }
+
+  function cancelTypedReply(feedback = "") {
+    const turn = state.typedVoiceTurn;
+    if (!turn) return;
+    state.typedVoiceTurn = null; // Invalidate all callbacks before stopping playback.
+    clearTimeout(turn.timer); clearTimeout(turn.playTimer); turn.controller?.abort();
+    try {
+      if (turn.playing === "nvidia") window.SeneschalNvidiaVoice?.cancelSpeech?.();
+      if (turn.playing === "local") window.speechSynthesis?.cancel();
+    } catch { /* The stage is still cleared if the browser closed its audio service. */ }
+    setTypedVoiceStage("", feedback);
+  }
+
+  function beginTypedReplyTurn(session, messageID) {
+    cancelTypedReply();
+    if (state.voiceSpeakerMuted || state.conversationMode || !messageID || state.currentSessionID !== session.id) return;
+    if (typedReplyProvider() === "nvidia" && !state.typedVoiceCloudEnabled) { setTypedVoiceStage("", typedCloudBlockReason()); return; }
+    const turn = { sessionID: session.id, directory: session.directory, messageID, provider: typedReplyProvider(),
+      started: Date.now(), accepted: false, checking: false, playing: "", timer: null, controller: null };
+    state.typedVoiceTurn = turn;
+    setTypedVoiceStage("", turn.provider === 'nvidia' ? 'Waiting to read your new reply with NVIDIA.' : 'Waiting to read your new reply with Browser device-local speech.');
+    return turn;
+  }
+
+  function acceptTypedReplyTurn(turn) {
+    if (!typedReplyCurrent(turn)) { if (turn && state.typedVoiceTurn === turn) cancelTypedReply(); return; }
+    turn.accepted = true;
+    void checkTypedReply(turn);
+  }
+
+  function replyForTypedTurn(messages, turn) {
+    if (!Array.isArray(messages)) return { wait: true };
+    const sameSession = messages.filter(item => item.info?.sessionID === turn.sessionID);
+    const latestUser = [...sameSession].reverse().find(item => item.info?.role === "user");
+    // Another device, worker or new user submission may have advanced the
+    // selected session. Never narrate its reply or an answer to a stale turn.
+    const authored = sameSession.some(item => item.info?.role === "user" && item.info.id === turn.messageID);
+    if (!authored) return { wait: true };
+    if (latestUser?.info.id !== turn.messageID) return { skip: true };
+    const answers = sameSession.filter(item => item.info.role === "assistant" && item.info.parentID === turn.messageID && !item.info.summary);
+    const latest = answers.at(-1);
+    if (latest?.info.error) return { skip: true };
+    const message = replyForConversationTurn(sameSession, turn);
+    if (!message || latest !== message) return { wait: true };
+    const text = cleanSpeechText((message.parts || []).filter(part => part.type === "text" && !part.synthetic && !part.ignored)
+      .map(part => part.text || "").join("\n\n"), turn.provider === "nvidia" ? 1000 : 24000);
+    return text ? { text } : { skip: true };
+  }
+
+  async function checkTypedReply(turn = state.typedVoiceTurn) {
+    if (!turn || state.typedVoiceTurn !== turn) return;
+    if (!typedReplyCurrent(turn)) { cancelTypedReply(); return; }
+    if (!turn.accepted || turn.playing) return;
+    if (turn.checking) { turn.recheck = true; return; }
+    // Stay bound to this live page and user-send, even when minimized. No
+    // model call, no resubmission and no polling of other sessions.
+    if (Date.now() - turn.started > 6 * 60 * 60 * 1000) { cancelTypedReply("Spoken reply waiting expired. The full answer stays in chat."); return; }
+    clearTimeout(turn.timer);
+    turn.checking = true;
+    const controller = new AbortController(); turn.controller = controller;
+    const timeout = setTimeout(() => controller.abort(), 8000);
+    try {
+      const options = { directory: turn.directory, signal: controller.signal };
+      const revision = state.streamRevision || 0;
+      const statuses = await api("/session/status", options);
+      if (!typedReplyCurrent(turn) || !statuses || typeof statuses !== "object" || Array.isArray(statuses)) return;
+      const status = statuses[turn.sessionID];
+      const kind = typeof status === "string" ? status : status?.type || status?.status;
+      if (status !== undefined && kind !== "idle") return;
+      const messages = await api(`/session/${encodeURIComponent(turn.sessionID)}/message`, options);
+      if (!typedReplyCurrent(turn) || controller.signal.aborted || revision !== (state.streamRevision || 0)) return;
+      const answer = replyForTypedTurn(messages, turn);
+      if (answer.skip) { cancelTypedReply(); return; }
+      if (answer.text) await playTypedReply(turn, answer.text);
+    } catch { /* A read-only recovery can be retried; never resend an input. */ }
+    finally {
+      clearTimeout(timeout); turn.checking = false;
+      if (turn.controller === controller) turn.controller = null;
+      if (state.typedVoiceTurn === turn && !typedReplyCurrent(turn)) cancelTypedReply();
+      if (typedReplyCurrent(turn) && !turn.playing) {
+        const delay = turn.recheck ? 150 : document.hidden ? 15000 : 6000;
+        turn.recheck = false;
+        turn.timer = setTimeout(() => { void checkTypedReply(turn); }, delay);
+      }
+    }
+  }
+
+  function localSpeechVoice(text) {
+    // Never choose an online voice implicitly for default typed narration.
+    // Persian/Arabic script receives matching local voices only; otherwise
+    // honor the device's language (English for Latin text on Persian devices).
+    const rtlChars = (text.match(/[\u0600-\u06ff\u0750-\u077f]/g) || []).length;
+    const latinChars = (text.match(/[a-z]/gi) || []).length;
+    const rtl = rtlChars > latinChars;
+    const preferred = String(navigator.language || "en-US").toLowerCase();
+    const language = rtl ? "fa" : /^(fa|ar)\b/.test(preferred) ? "en" : preferred.split("-")[0];
+    const voices = (window.speechSynthesis?.getVoices() || []).filter(voice => voice.localService === true);
+    return voices.find(voice => String(voice.lang || "").toLowerCase().split("-")[0] === language && voice.default) ||
+      voices.find(voice => String(voice.lang || "").toLowerCase().split("-")[0] === language) ||
+      (rtl ? voices.find(voice => /^ar(?:[-_]|$)/i.test(voice.lang || "")) : voices.find(voice => /^en(?:[-_]|$)/i.test(voice.lang || "")));
+  }
+
+  function typedSpeechChunks(text, size = 240) {
+    // Short, sentence-aware utterances avoid long Chrome/Edge speech stalls.
+    const chunks = [];
+    let remaining = text.trim();
+    while (remaining.length > size) {
+      const prefix = remaining.slice(0, size);
+      const sentence = Math.max(prefix.lastIndexOf(". "), prefix.lastIndexOf("! "), prefix.lastIndexOf("? "), prefix.lastIndexOf("؟ "));
+      const word = prefix.lastIndexOf(" ");
+      const end = sentence >= size * .5 ? sentence + 1 : word > 0 ? word : size;
+      chunks.push(remaining.slice(0, end).trim()); remaining = remaining.slice(end).trim();
+    }
+    if (remaining) chunks.push(remaining);
+    return chunks;
+  }
+
+  async function playTypedReply(turn, text) {
+    if (!typedReplyCurrent(turn) || !turn.accepted || turn.playing) return;
+    if (turn.provider !== typedReplyProvider()) { cancelTypedReply(); return; }
+    const failure = note => { if (!typedReplyCurrent(turn)) return; cancelTypedReply(note); toast(note, "warn"); };
+    const finish = () => { if (typedReplyCurrent(turn)) cancelTypedReply(turn.provider === 'nvidia' ? 'Your new reply was read aloud with NVIDIA.' : 'Your new reply was read aloud with Browser device-local speech.'); };
+    // Our own short approval reminder must not overlap a spoken chat answer.
+    cancelApprovalAnnouncement();
+    if (turn.provider === "nvidia") {
+      if (state.typedVoiceAvailability !== "configured") await refreshTypedVoiceAvailability();
+      if (!typedReplyCurrent(turn) || turn.playing) return;
+      const blocked = typedCloudBlockReason();
+      if (blocked) { failure(blocked); return; }
+      // An alert could have arrived while configuration was being checked.
+      cancelApprovalAnnouncement();
+      turn.playing = "nvidia";
+      turn.playTimer = setTimeout(() => failure("Spoken reply playback timed out. The full answer stays in chat."), 120000);
+      void window.SeneschalNvidiaVoice.speakTyped(text, {
+        onState(stage) { if (typedReplyCurrent(turn)) setTypedVoiceStage(stage, stage === "Speaking" ? "Reading your new reply aloud with NVIDIA." : "Preparing NVIDIA spoken reply."); },
+        onEnd: finish, onError() { failure("NVIDIA could not read this reply. The full answer stays in chat."); }
+      });
+      return;
+    }
+    if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) {
+      failure("This browser does not support local spoken replies. The full answer stays in chat."); return;
+    }
+    let voice;
+    try { voice = localSpeechVoice(text); } catch {}
+    if (!voice) {
+      failure("No matching device-local voice is available. Install a browser or Windows voice; the full answer stays in chat."); return;
+    }
+    if (navigator.userActivation?.hasBeenActive === false) {
+      failure("Browser playback needs a user interaction. Send your next message normally to try again."); return;
+    }
+    const chunks = typedSpeechChunks(text);
+    turn.playing = "local";
+    setTypedVoiceStage("Preparing voice", "Preparing spoken reply.");
+    const next = index => {
+      if (!typedReplyCurrent(turn)) return;
+      if (index >= chunks.length) { finish(); return; }
+      try {
+        clearTimeout(turn.playTimer);
+        const utterance = new window.SpeechSynthesisUtterance(chunks[index]);
+        utterance.voice = voice; utterance.lang = voice.lang; utterance.rate = 1.02; utterance.pitch = .94;
+        // A paused or blocked browser must not leave the mascot in Speaking
+        // forever. Each chunk has its own bounded playback/start deadline.
+        turn.utterance = utterance;
+        turn.playTimer = setTimeout(() => failure("Spoken reply playback timed out. The full answer stays in chat."), 90000);
+        utterance.onstart = () => { if (typedReplyCurrent(turn) && turn.utterance === utterance) setTypedVoiceStage("Speaking", "Reading your new reply aloud with Browser device-local speech."); };
+        utterance.onend = () => { if (typedReplyCurrent(turn) && turn.utterance === utterance) next(index + 1); };
+        utterance.onerror = () => { if (typedReplyCurrent(turn) && turn.utterance === utterance) failure("The browser could not play this reply. The full answer stays in chat."); };
+        window.speechSynthesis.speak(utterance);
+      } catch { failure("The browser could not play this reply. The full answer stays in chat."); }
+    };
+    next(0);
   }
 
   function scheduleConversationListening(delay = 350) {
@@ -4061,13 +4501,51 @@
     for (const button of document.querySelectorAll('[data-voice-mute]')) {
       const mic = button.dataset.voiceMute === 'mic', muted = Boolean(mic ? state.voiceMicMuted : state.voiceSpeakerMuted);
       const label = `${muted ? 'Unmute' : 'Mute'} ${mic ? 'microphone' : 'speaker'}`;
-      button.setAttribute('aria-pressed', String(muted)); button.setAttribute('aria-label', label); button.title = label;
+      button.setAttribute('aria-pressed', String(muted)); button.setAttribute('aria-label', label);
+      button.title = mic ? label : muted ? 'Speaker muted — unmute for future replies' : 'Speaker on — reads new typed replies';
+      if (!mic && button.dataset) button.dataset.speaking = String(Boolean(state.typedVoiceStage === "Speaking" || state.voiceSpeaking || state.approvalAnnouncing));
       const copy = button.querySelector('[data-mute-label]');
       if (copy) copy.textContent = `${muted ? 'Unmute' : 'Mute'} ${mic ? 'mic' : 'speaker'}`;
     }
     for (const group of document.querySelectorAll('.voice-live-controls')) group.hidden = !state.conversationMode;
     const status = document.getElementById('voiceMuteStatus');
     if (status) status.textContent = `Mic ${state.voiceMicMuted ? 'muted — no new audio captured' : 'on'} · Speaker ${state.voiceSpeakerMuted ? 'muted — replies stay in chat' : 'on'}`;
+    const provider = typedReplyProvider();
+    const speaker = document.getElementById('settingsSpeakerStatus');
+    if (speaker) speaker.textContent = state.voiceSpeakerMuted ? 'Off · Text only' : 'On · New typed replies';
+    const providerLabel = document.getElementById('settingsReplyVoiceStatus');
+    if (providerLabel) providerLabel.textContent = provider === 'nvidia' ? 'NVIDIA cloud · developer trial' : 'Browser · device-local voice';
+    const select = document.getElementById('typedVoiceProviderSelect');
+    if (select) select.value = provider;
+    const notice = document.getElementById('typedNvidiaVoiceNotice');
+    if (notice) notice.hidden = provider !== 'nvidia';
+    const approvalNotice = document.getElementById('approvalNvidiaVoiceNotice');
+    if (approvalNotice) approvalNotice.hidden = provider !== 'nvidia';
+    const cloud = document.getElementById('typedNvidiaSpeechConsent');
+    if (cloud) {
+      cloud.disabled = provider !== 'nvidia' || !window.SeneschalNvidiaVoice?.readyTyped;
+      cloud.checked = Boolean(state.typedVoiceCloudEnabled && !cloud.disabled);
+    }
+    const check = document.getElementById('checkTypedNvidiaVoice');
+    if (check) check.disabled = state.typedVoiceAvailability === 'checking' || !window.SeneschalNvidiaVoice?.checkTypedConfiguration;
+    const cloudStatus = document.getElementById('typedNvidiaVoiceStatus');
+    if (cloudStatus) cloudStatus.textContent = typedVoiceAvailabilityLabel();
+    const feedback = document.getElementById('voiceReplyStatus');
+    if (feedback) feedback.textContent = state.voiceSpeakerMuted ? 'Speaker off. No replies will be read aloud.' :
+      state.typedVoiceFeedback || (provider === 'nvidia' ? typedCloudBlockReason() || 'Speaker on. New typed replies will use NVIDIA.' : 'Speaker on. New typed replies will be read aloud.');
+    for (const id of ['approvalVoiceAlerts', 'voiceApprovalAlerts']) {
+      const approvalToggle = document.getElementById(id);
+      if (approvalToggle) approvalToggle.checked = Boolean(state.approvalVoiceAlerts);
+    }
+    const approvalCloud = document.getElementById('approvalNvidiaSpeechConsent');
+    if (approvalCloud) {
+      approvalCloud.disabled = provider !== 'nvidia' || !window.SeneschalNvidiaVoice?.readyApproval;
+      approvalCloud.checked = Boolean(state.approvalVoiceCloudEnabled && !approvalCloud.disabled);
+    }
+    for (const id of ['approvalVoiceRouteStatus', 'approvalPolicyVoiceRouteStatus']) {
+      const route = document.getElementById(id);
+      if (route) route.textContent = approvalVoiceRouteLabel();
+    }
   }
 
   function setVoiceMicMuted(muted) {
@@ -4079,6 +4557,7 @@
       const dictation = state.speechRecognition;
       state.speechRecognition = null; dictation?.abort();
       state.mediaCaptureEpoch = (state.mediaCaptureEpoch || 0) + 1;
+      state.mediaCapturePending = null;
       const recorder = state.mediaRecorder, stream = state.mediaStream;
       state.mediaRecorder = null; state.mediaStream = null; state.mediaChunks = [];
       if (recorder && recorder.state !== 'inactive') recorder.stop();
@@ -4094,7 +4573,10 @@
 
   function setVoiceSpeakerMuted(muted) {
     state.voiceSpeakerMuted = Boolean(muted);
-    if(state.voiceSpeakerMuted && state.approvalAnnouncing){state.approvalAnnouncing=false;window.speechSynthesis?.cancel();if(!state.conversationMode)window.SeneschalAres?.setState('Idle');}
+    try { storage.set('seneschal-speaker-muted', state.voiceSpeakerMuted); } catch {}
+    if (state.voiceSpeakerMuted) cancelTypedReply();
+    else { state.typedVoiceFeedback = ''; prepareTypedVoicePlayback(); }
+    if (state.voiceSpeakerMuted) cancelApprovalAnnouncement();
     if (state.voiceSpeakerMuted && state.voiceSpeaking) {
       // Invalidate this playback first: cancellation callbacks cannot restart it.
       clearConversationTurn(); state.voiceSpeaking = false;
@@ -4308,6 +4790,7 @@
 
   function toggleConversationMode() {
     if (state.conversationMode) { stopConversationMode(); return; }
+    cancelTypedReply(); cancelApprovalAnnouncement();
     if (!voiceServiceAvailable()) return;
     if (els.prompt.value.trim() || state.attachments.length) { toast("Send or clear the current draft before starting Talk mode.", "warn"); return; }
     if (!state.currentDirectory || !state.models.length) { toast("Choose a project and connect a model before starting Talk mode.", "warn"); return; }
@@ -4336,9 +4819,11 @@
       return;
     }
     const captureEpoch = state.mediaCaptureEpoch = (state.mediaCaptureEpoch || 0) + 1;
+    state.mediaCapturePending = captureEpoch;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
       if (state.voiceMicMuted || state.mediaCaptureEpoch !== captureEpoch) { stream.getTracks().forEach(track => track.stop()); return; }
+      cancelApprovalAnnouncement();
       const preferred = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"].find((type) => MediaRecorder.isTypeSupported(type));
       const recorder = preferred ? new MediaRecorder(stream, { mimeType: preferred }) : new MediaRecorder(stream);
       state.mediaStream = stream;
@@ -4365,10 +4850,11 @@
       state.mediaStream?.getTracks().forEach((track) => track.stop());
       state.mediaStream = null; state.mediaRecorder = null; setListening(false);
       toast(error.name === "NotAllowedError" ? "Microphone access was blocked. Allow it in the browser and try again." : `Could not start the microphone: ${error.message}`, "warn");
-    }
+    } finally { if (state.mediaCapturePending === captureEpoch) state.mediaCapturePending = null; }
   }
 
   async function toggleVoiceDictation() {
+    cancelTypedReply(); cancelApprovalAnnouncement();
     if (state.conversationMode) stopConversationMode(false);
     if (!voiceServiceAvailable()) return;
     if (state.voiceMicMuted) { toast('Microphone is muted. Unmute it in Voice before dictating.', 'warn'); return; }
@@ -4638,25 +5124,86 @@
 
   async function openApprovalSettings() {
     if (els.settingsDialog.open) els.settingsDialog.close();
-    const error=$("#approvalPolicyError"),save=$("#approvalSaveButton"),readOnly=document.body.classList.contains('remote-client');error.hidden=true;save.disabled=true;save.hidden=readOnly;$("#approvalRemoteNote").hidden=!readOnly;for(const input of els.approvalDialog.querySelectorAll('[name=approvalProfile]'))input.disabled=true;els.approvalDialog.setAttribute('aria-busy','true');
+    const dialog=els.approvalDialog,error=$("#approvalPolicyError"),save=$("#approvalSaveButton"),savedStatus=$("#approvalSavedStatus"),engineStatus=$("#approvalEngineStatus"),engineRules=$("#approvalEngineRules"),readOnly=document.body.classList.contains('remote-client');
+    const t = value => window.SeneschalI18n?.t?.(value) || value;
+    const requestID = String(Number(dialog.dataset.approvalLoadID || 0) + 1);
+    dialog.dataset.approvalLoadID = requestID;
+    const directory = selectedSession()?.directory || state.currentDirectory;
+    dialog.dataset.approvalSavedProfile='';
+    error.hidden=true;save.disabled=true;save.hidden=readOnly;$("#approvalRemoteNote").hidden=!readOnly;
+    for (const input of dialog.querySelectorAll('[name=approvalProfile]')) { input.checked=false; input.disabled=true; }
+    savedStatus.textContent=t('Reading saved preset…');engineStatus.textContent=t('Checking reported engine configuration…');engineRules.hidden=true;dialog.setAttribute('aria-busy','true');
+    $("#approvalRecheckButton").disabled=true;
+    $("#approvalReadiness").dataset.level='pending';$("#approvalReadinessStatus").textContent=t('Checking reported engine configuration…');
     try {
-      const current=await workspace("/workspace/approval-policy"),choice=$(`input[name="approvalProfile"][value="${current.profile}"]`);
-      if(!choice)throw Error('The saved access level was not recognized.');choice.checked=true;save.disabled=readOnly;for(const input of els.approvalDialog.querySelectorAll('[name=approvalProfile]'))input.disabled=readOnly;$("#approvalRetryButton").hidden=true;
-    } catch {error.textContent='Could not read your current access level. Nothing changed. Check the PC connection and try again.';error.hidden=false;$("#approvalRetryButton").hidden=false;}
-    finally {els.approvalDialog.setAttribute('aria-busy','false');}
-    if(!els.approvalDialog.open)els.approvalDialog.showModal();
+      const current=await workspace("/workspace/approval-policy");
+      if(dialog.dataset.approvalLoadID!==requestID)return;
+      if(!["strict","recommended","trusted"].includes(current?.profile))throw Error('The saved access level was not recognized.');
+      const choice=$(`input[name="approvalProfile"][value="${current.profile}"]`);
+      if(!choice)throw Error('The saved access level was not recognized.');
+      choice.checked=true;save.disabled=readOnly;for(const input of dialog.querySelectorAll('[name=approvalProfile]'))input.disabled=readOnly;$("#approvalRetryButton").hidden=true;
+      dialog.dataset.approvalSavedProfile=current.profile;
+      savedStatus.textContent=t('Saved preset estimate shown below. This is not a verified active policy.');
+    } catch {
+      if(dialog.dataset.approvalLoadID!==requestID)return;
+      savedStatus.textContent=t('Saved preset unavailable.');error.textContent=t('Could not read your current access level. Nothing changed. Check the PC connection and try again.');error.hidden=false;$("#approvalRetryButton").hidden=false;
+    } finally {if(dialog.dataset.approvalLoadID===requestID)dialog.setAttribute('aria-busy','false');}
+    if(dialog.dataset.approvalLoadID!==requestID)return;
+    if(!dialog.open)dialog.showModal();
+    await checkApprovalEngineReport(requestID,directory);
+  }
+
+  async function checkApprovalEngineReport(requestID, directory) {
+    const dialog=els.approvalDialog,engineStatus=$("#approvalEngineStatus"),engineRules=$("#approvalEngineRules"),readiness=$("#approvalReadiness"),status=$("#approvalReadinessStatus"),recheck=$("#approvalRecheckButton");
+    const t=value=>window.SeneschalI18n?.t?.(value)||value;
+    const role=typeof state.selectedAgent==='string'&&state.selectedAgent?state.selectedAgent:'build';
+    const roleText=({build:'Build',plan:'Plan',chat:'Chat'})[role]||role;
+    $("#approvalSelectedRole").textContent=t(roleText);
+    $("#approvalWorkingFolder").textContent=directory||t('No project selected');
+    readiness.dataset.level='pending';status.textContent=t('Checking reported engine configuration…');
+    engineStatus.textContent=t('Checking reported engine configuration…');engineRules.hidden=true;
+    recheck.disabled=true;
+    if(!directory){engineStatus.textContent=t('Select a project to check reported engine configuration.');status.textContent=t('Select a project to check reported engine configuration.');readiness.dataset.level='warning';recheck.disabled=false;return;}
+    const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),8000);
+    try {
+      const config=await api('/config',{directory,signal:controller.signal});
+      if(dialog.dataset.approvalLoadID!==requestID||!dialog.open)return;
+      if(directory!==(selectedSession()?.directory||state.currentDirectory)||!config||typeof config!=="object"||Array.isArray(config))throw Error('Configuration unavailable.');
+      const edit=configuredApprovalEntry(config,'build','edit'),bash=configuredApprovalEntry(config,'build','bash');
+      for(const [id,key] of [['Edit','edit'],['Bash','bash'],['Skill','skill'],['External','external_directory'],['Task','task'],['Web','webfetch'],['Search','websearch']]){
+        $("#approvalEngine"+id).textContent=t(configuredApprovalEntry(config,'build',key));
+      }
+      engineStatus.textContent=t('Engine-reported Build entries for this conversation’s actual working folder.');engineRules.hidden=false;
+      const report=reportedApprovalReadiness(dialog.dataset.approvalSavedProfile,role,edit,bash);
+      readiness.dataset.level=report.level;status.textContent=t(report.message);
+    } catch {if(dialog.dataset.approvalLoadID===requestID&&dialog.open){engineStatus.textContent=t('Current project permission configuration is unavailable.');readiness.dataset.level='warning';status.textContent=t('Current project permission configuration is unavailable.');}}
+    finally {clearTimeout(timeout);if(dialog.dataset.approvalLoadID===requestID)recheck.disabled=false;}
+  }
+
+  function recheckApprovalEngine() {
+    const dialog=els.approvalDialog;
+    if(!dialog.open)return;
+    const requestID=String(Number(dialog.dataset.approvalLoadID||0)+1);dialog.dataset.approvalLoadID=requestID;
+    void checkApprovalEngineReport(requestID,selectedSession()?.directory||state.currentDirectory);
   }
 
   async function saveApprovalSettings(event) {
     event.preventDefault();
-    const profile = $("input[name=\"approvalProfile\"]:checked")?.value || "recommended";
+    const profile = $("input[name=\"approvalProfile\"]:checked")?.value;
     const button = $("#approvalSaveButton");
     const error = $("#approvalPolicyError");
+    if(button.disabled||button.hidden||document.body.classList.contains('remote-client')||!["strict","recommended","trusted"].includes(profile))return;
     button.disabled = true; button.textContent = "Saving…"; error.hidden = true;
     try {
-      await workspace("/workspace/approval-policy", { method: "POST", body: { profile } });
-      els.approvalDialog.close();
-      toast("Approval policy saved. Close and reopen Seneschal to activate it.", "warn");
+      const result=await workspace("/workspace/approval-policy", { method: "POST", body: { profile } });
+      if(result?.saved!==true||result.profile!==profile||result.restartRequired!==true)throw Error('The saved policy could not be confirmed. Reopen this panel to check it.');
+      els.approvalDialog.dataset.approvalLoadID=String(Number(els.approvalDialog.dataset.approvalLoadID||0)+1);
+      els.approvalDialog.dataset.approvalSavedProfile=profile;
+      const t=value=>window.SeneschalI18n?.t?.(value)||value;
+      $("#approvalSavedStatus").textContent=t('Policy saved. Activation has not been verified. Follow the restart instructions below.');
+      $("#approvalEngineStatus").textContent=t('Engine configuration not checked.');$("#approvalEngineRules").hidden=true;
+      $("#approvalReadiness").dataset.level='warning';$("#approvalReadinessStatus").textContent=t('Policy saved. Activation has not been verified. Follow the restart instructions below.');$("#approvalRecheckButton").disabled=false;
+      toast("Approval policy saved. Finish running tasks and restart Seneschal and OpenCode, not just the browser.", "warn");
     } catch (failure) { error.textContent = failure.message; error.hidden = false; }
     finally { button.disabled = false; button.textContent = "Save policy"; }
   }
@@ -4757,6 +5304,53 @@
     if (status) status.textContent = message;
   }
 
+  function setComposerMinimized(minimized) {
+    els.form.classList.toggle("minimized", minimized);
+    $("#composerMinimizeButton").textContent = minimized ? "⌃" : "⌄";
+    $("#composerMinimizeButton").title = minimized ? "Restore prompt" : "Collapse prompt for reading";
+    $("#composerMinimizeButton").setAttribute("aria-expanded", String(!minimized));
+    $("#composerMinimizeButton").setAttribute("aria-label", minimized ? "Restore message input" : "Minimize message input");
+    if (minimized) {
+      els.form.classList.remove("expanded");
+      els.prompt.style.height = "46px";
+    }
+    $("#composerSizeButton").textContent = "↗";
+    $("#composerSizeButton").setAttribute("aria-label", "Maximize message input");
+  }
+
+  function consumeDesktopCompanionShortcut() {
+    // Fixed local navigation hints from the PC launcher, never credentials,
+    // session identifiers, approval replies, or microphone activation.
+    if (location.protocol !== "http:" || location.hostname !== "127.0.0.1" || document.body.classList.contains("remote-client")) return;
+    const intent = location.hash === "#companion=voice" ? "voice" : location.hash === "#companion=approvals" ? "approvals" : "";
+    if (!intent) return;
+    if (intent === "voice") {
+      const voicePanel = $("#voiceOptionsPanel"), voiceButton = $("#voiceButton");
+      if (!voicePanel || !voiceButton || !els.talk) return;
+      if (els.form.classList.contains("minimized")) setComposerMinimized(false);
+      // Reveal existing controls. The person must still choose Talk explicitly.
+      let control = voiceButton;
+      try {
+        // The permission card stays visible while approval is pending.
+        if (els.permissionDock.hidden && typeof voicePanel.showPopover === "function" && !voicePanel.matches(":popover-open")) voicePanel.showPopover();
+        if (els.permissionDock.hidden && voicePanel.matches(":popover-open")) control = els.talk;
+      } catch { /* Older browsers can use the main Voice button. */ }
+      control.scrollIntoView({ block: "nearest", inline: "nearest" });
+      control.focus({ preventScroll: true });
+      toast("Choose Talk to begin. The shortcut did not start your microphone.");
+    } else if (!els.permissionDock.hidden) {
+      // Focus the review region rather than a decision button; an actual
+      // pending request must still be read and answered by the user.
+      els.permissionDock.scrollIntoView({ block: "nearest", inline: "nearest" });
+      $("#conversationNotices")?.focus({ preventScroll: true });
+    } else {
+      revealInspectorSection("permissions");
+      toast("No pending approval is visible here. Open the conversation with the waiting request.");
+    }
+    // Never strip other fragments or consume a shortcut before the refresh succeeds.
+    history.replaceState(history.state, "", location.pathname + location.search);
+  }
+
   async function refreshAll(showToast = false) {
     if (state.refreshingWorkspace) return;
     state.refreshingWorkspace = true;
@@ -4778,13 +5372,13 @@
       if (requestedDirectory && !state.customDirectories.includes(requestedDirectory)) { state.customDirectories.push(requestedDirectory); availableDirectories = directories(); }
       if (requestedDirectory) state.currentDirectory = requestedDirectory;
       if (!state.currentDirectory || !availableDirectories.includes(state.currentDirectory)) state.currentDirectory = availableDirectories[0] || "";
-      if (requestedSessionID && sessions.some((session) => session.id === requestedSessionID)) state.currentSessionID = requestedSessionID;
-      const currentExists = sessions.some((session) => session.id === state.currentSessionID && sessionProject(session) === state.currentDirectory);
+      if (requestedSessionID && sessions.some((session) => session.id === requestedSessionID && !isUnattendedSession(session))) state.currentSessionID = requestedSessionID;
+      const currentExists = sessions.some((session) => !isUnattendedSession(session) && session.id === state.currentSessionID && sessionProject(session) === state.currentDirectory);
       if (!currentExists) state.currentSessionID = ordinarySessions().filter((session) => sessionProject(session) === state.currentDirectory && !session.parentID).sort((a,b) => (b.time?.updated || 0) - (a.time?.updated || 0))[0]?.id || "";
       if (state.launchSelection?.directory || state.launchSelection?.sessionID) {
         state.launchSelection = null;
         storage.set("atelier-projects", state.customDirectories);
-        history.replaceState({}, "", location.pathname);
+        history.replaceState({}, "", location.pathname + location.hash);
       }
       storage.set("atelier-directory", state.currentDirectory); storage.set("atelier-session", state.currentSessionID);
       await refreshDirectoryData();
@@ -4794,6 +5388,7 @@
       refreshWorkspaceMeta();
       setConnection("online", "Live");
       refreshMessage = "Workspace refreshed. Tasks were not interrupted.";
+      try { consumeDesktopCompanionShortcut(); } catch { /* Navigation can be retried without failing the workspace refresh. */ }
       if (showToast) toast("Workspace refreshed.");
     } catch (error) {
       refreshMessage = `Refresh could not finish: ${error.message}. Try Refresh workspace again.`;
@@ -4814,12 +5409,12 @@
     const voicePanel = $("#voiceOptionsPanel"), voiceButton = $("#voiceButton"), menuButton = $("#voiceMenuButton");
     const positionVoicePanel = () => {
       const rect = menuButton.getBoundingClientRect();
-      const width = Math.min(280, innerWidth - 16);
+      const width = Math.min(320, innerWidth - 16);
       voicePanel.style.left = `${Math.max(8, Math.min(rect.left, innerWidth - width - 8))}px`;
       voicePanel.style.bottom = `${Math.max(8, innerHeight - rect.top + 8)}px`;
       voicePanel.style.maxHeight = `${Math.max(80, rect.top - 16)}px`;
     };
-    voicePanel.addEventListener("beforetoggle", event => { if (event.newState === "open") { $("#composerOptions").open = false; positionVoicePanel(); } });
+    voicePanel.addEventListener("beforetoggle", event => { if (event.newState === "open") { $("#composerOptions").open = false; positionVoicePanel(); if (typedReplyProvider() === 'nvidia') void refreshTypedVoiceAvailability(); } });
     voiceButton.addEventListener("click", () => {
       if (voicePanel.matches(":popover-open")) voicePanel.hidePopover();
       if (els.mic.getAttribute("aria-pressed") === "true") els.mic.click();
@@ -4827,15 +5422,24 @@
     });
     voiceButton.addEventListener("keydown", event => {
       if (event.key !== "ArrowDown") return;
-      event.preventDefault(); voicePanel.showPopover(); $("#voiceServiceSelect").focus({ preventScroll: true });
+      event.preventDefault(); voicePanel.showPopover(); $("#typedVoiceProviderSelect").focus({ preventScroll: true });
     });
     voicePanel.addEventListener("toggle", () => menuButton.setAttribute("aria-expanded", String(voicePanel.matches(":popover-open"))));
-    voicePanel.addEventListener("click", event => { if (event.target.closest("button") && !event.target.closest('#checkNvidiaVoice')) voicePanel.hidePopover(); }, true);
+    voicePanel.addEventListener("click", event => { if (event.target.closest("button") && !event.target.closest('#checkNvidiaVoice,#checkTypedNvidiaVoice')) voicePanel.hidePopover(); }, true);
     window.addEventListener("resize", () => { if (voicePanel.matches(":popover-open")) positionVoicePanel(); });
     document.querySelectorAll('[data-voice-mute]').forEach(button => button.addEventListener('click', () => {
       if (button.dataset.voiceMute === 'mic') setVoiceMicMuted(!state.voiceMicMuted);
       else setVoiceSpeakerMuted(!state.voiceSpeakerMuted);
     }));
+    $("#typedVoiceProviderSelect")?.addEventListener("change", event => setTypedVoiceProvider(event.target.value));
+    $("#typedNvidiaSpeechConsent")?.addEventListener("change", event => setTypedCloudConsent(event.target.checked));
+    $("#voiceApprovalAlerts")?.addEventListener('change', event => setApprovalVoiceAlerts(event.target.checked));
+    $("#approvalNvidiaSpeechConsent")?.addEventListener('change', event => setApprovalCloudConsent(event.target.checked));
+    $("#checkTypedNvidiaVoice")?.addEventListener("click", () => { state.typedVoiceFeedback = ''; void refreshTypedVoiceAvailability(); });
+    $("#settingsReplyVoiceButton")?.addEventListener("click", () => {
+      if (els.settingsDialog?.open) els.settingsDialog.close();
+      voicePanel.showPopover(); $("#typedVoiceProviderSelect").focus({ preventScroll: true });
+    });
   }
 
   function bindEvents() {
@@ -4907,19 +5511,8 @@
     $("#settingsArchivesButton").addEventListener("click", openArchiveManager);
     $("#openApprovalButton").addEventListener("click", openApprovalSettings);
     $("#approvalRetryButton").addEventListener("click", openApprovalSettings);
-    $("#composerMinimizeButton").addEventListener("click", () => {
-      const minimized = els.form.classList.toggle("minimized");
-      $("#composerMinimizeButton").textContent = minimized ? "⌃" : "⌄";
-      $("#composerMinimizeButton").title = minimized ? "Restore prompt" : "Collapse prompt for reading";
-      $("#composerMinimizeButton").setAttribute("aria-expanded", String(!minimized));
-      $("#composerMinimizeButton").setAttribute("aria-label", minimized ? "Restore message input" : "Minimize message input");
-      if (minimized) {
-        els.form.classList.remove("expanded");
-        els.prompt.style.height = "46px";
-      }
-      $("#composerSizeButton").textContent = "↗";
-      $("#composerSizeButton").setAttribute("aria-label", "Maximize message input");
-    });
+    $("#approvalRecheckButton").addEventListener("click",recheckApprovalEngine);
+    $("#composerMinimizeButton").addEventListener("click", () => setComposerMinimized(!els.form.classList.contains("minimized")));
     $("#composerSizeButton").addEventListener("click", () => {
       const expanded = els.form.classList.toggle("expanded");
       $("#composerSizeButton").textContent = expanded ? "↙" : "↗";
@@ -4935,7 +5528,7 @@
     $("#exitMessageMaximizeButton").addEventListener("click", exitMaximizedMessage);
     $("#approvalPolicyForm").addEventListener("submit", saveApprovalSettings);
     const approvalAlerts=$("#approvalVoiceAlerts");
-    if(approvalAlerts){approvalAlerts.checked=storage.get('seneschal-approval-voice-alerts',false);approvalAlerts.addEventListener('change',()=>storage.set('seneschal-approval-voice-alerts',approvalAlerts.checked));}
+    if (approvalAlerts) approvalAlerts.addEventListener('change', () => setApprovalVoiceAlerts(approvalAlerts.checked));
     $("#approvalCancelButton").addEventListener("click", () => els.approvalDialog.close());
     $("#settingsBackupsButton").addEventListener("click", backupNow);
     $("#backupStatusButton").addEventListener("click", refreshBackupStatus);
@@ -4983,7 +5576,7 @@
     $("#fastModeButton")?.addEventListener("click", toggleFastMode);
     $("#composerFastModeButton")?.addEventListener("click", toggleFastMode);
     els.agent.addEventListener("change", () => { state.selectedAgent = els.agent.value; storage.set("atelier-agent", state.selectedAgent); els.inspectorAgent.textContent = agentDisplayName(state.selectedAgent); renderInspector(); renderInstructionStack(); renderModelCapability(); if (state.selectedAgent === "chat") toast("Chat mode enabled. All tools and system actions are off."); });
-    els.form.addEventListener("submit", (event) => { event.preventDefault(); sendPrompt(els.prompt.value); });
+    els.form.addEventListener("submit", (event) => { event.preventDefault(); sendPrompt(els.prompt.value, { typed: true }); });
     els.prompt.addEventListener("input", () => {
       autoSizePrompt();
       if (/^\/[^\s]*$/.test(els.prompt.value)) {
@@ -5067,8 +5660,207 @@
     });
     document.addEventListener("visibilitychange", syncMotionState);
     document.addEventListener('visibilitychange', () => { if (document.hidden && state.conversationMode && window.SeneschalNvidiaVoice?.selected()) stopConversationMode(false); });
+    window.addEventListener('storage', event => {
+      if (event.key === 'seneschal-speaker-muted') setVoiceSpeakerMuted(storage.get('seneschal-speaker-muted', false) === true);
+      // Another same-device tab may change typed-reply provider or withdraw
+      // typed cloud consent. Talk preferences deliberately remain independent.
+      if (event.key === 'seneschal-typed-voice-provider' || event.key === 'seneschal-typed-voice-nvidia') {
+        const provider = storage.get('seneschal-typed-voice-provider', 'local') === 'nvidia' ? 'nvidia' : 'local';
+        const consent = provider === 'nvidia' && storage.get('seneschal-typed-voice-nvidia', false) === true;
+        if (provider !== typedReplyProvider() || consent !== state.typedVoiceCloudEnabled) {
+          if (provider !== typedReplyProvider()) { cancelApprovalAnnouncement(); state.approvalVoiceFeedback = ''; }
+          cancelTypedReply(); state.typedVoiceFeedback = ''; state.typedVoiceProvider = provider; state.typedVoiceCloudEnabled = consent;
+          if (provider === 'local') state.approvalVoiceCloudEnabled = false;
+          renderVoiceMuteControls(); if (provider === 'nvidia') void refreshTypedVoiceAvailability();
+        }
+      }
+      if (event.key === 'seneschal-approval-voice-alerts' || event.key === 'seneschal-approval-voice-nvidia') {
+        const enabled = storage.get('seneschal-approval-voice-alerts', false) === true;
+        const consent = typedReplyProvider() === 'nvidia' && storage.get('seneschal-approval-voice-nvidia', false) === true;
+        if (enabled !== state.approvalVoiceAlerts || consent !== state.approvalVoiceCloudEnabled) {
+          cancelApprovalAnnouncement(); state.approvalVoiceFeedback = ''; state.approvalVoiceAlerts = enabled; state.approvalVoiceCloudEnabled = consent;
+          renderVoiceMuteControls();
+        }
+      }
+    });
+    window.addEventListener('pagehide', () => { cancelTypedReply(); cancelApprovalAnnouncement(); });
     window.addEventListener('beforeunload', () => window.SeneschalNvidiaVoice?.stop());
     window.addEventListener("beforeunload", () => { state.speechRecognition?.abort(); state.conversationRecognition?.abort(); window.speechSynthesis?.cancel(); state.mediaStream?.getTracks().forEach((track) => track.stop()); state.eventSource?.close(); clearInterval(state.permissionTimer); clearInterval(state.pulseTimer); stopAgentBoardMonitor(); });
+  }
+
+  // The desktop mascot records and plays audio natively. This existing PC
+  // page relays exactly one explicitly requested speech turn through its
+  // ordinary prompt path, even when minimized. No new browser or microphone
+  // is opened here, and a pending tool approval never becomes consent.
+  function startDesktopTalkRelay() {
+    if (location.protocol !== 'http:' || location.hostname !== '127.0.0.1' || document.body.classList.contains('remote-client')) return;
+    const clientId = Array.from(window.crypto.getRandomValues(new Uint8Array(16)), value => value.toString(16).padStart(2, '0')).join('');
+    const targetKeys = ['sessionID','directory','providerID','modelID','agent','variant','voiceProvider'];
+    const seen = new Set();
+    const route = '/workspace/desktop-talk';
+    let activeTurn = null, syncPending = null, stopped = false;
+    const currentVoiceProvider = () => $('#voiceServiceSelect')?.value === 'nvidia' ? 'nvidia' : 'windows';
+    const cloudReady = () => currentVoiceProvider() === 'nvidia' && window.SeneschalNvidiaVoice?.ready() === true;
+    const pendingPermission = sessionID => state.permissions.some(item => (!item.sessionID || item.sessionID === sessionID) && state.permissionReplies.get(item.id)?.status !== 'resolved');
+    const pendingQuestion = () => { const dock = $('#questionDock'); return Boolean(dock && !dock.hidden); };
+    const browserVoiceBusy = () => Boolean(state.conversationMode || state.voiceTurn || state.voiceSpeaking || state.typedVoiceTurn || state.typedVoiceStage || state.approvalVoiceTurn || state.speechRecognition || state.mediaRecorder || state.mediaCapturePending || state.conversationRecognition || window.speechSynthesis?.speaking || window.speechSynthesis?.pending);
+    const idleComposer = sessionID => !els.prompt.value.trim() && !state.attachments.length && !state.editingMessageID && !browserVoiceBusy() && sessionStatus(sessionID) === 'idle' && !pendingPermission(sessionID) && !pendingQuestion() && !document.querySelector('dialog[open]');
+    function context() {
+      const session = selectedSession(), model = selectedModel(), agent = state.selectedAgent;
+      if (!session || session.parentID != null || isBoardSession(session) || isUnattendedSession(session) || /^(?:Creator\s*[·:]|\[(?:Board|Board Architect|Unattended docs)\])/i.test(String(session.title || '')) || !session.directory || !model?.providerID || !model.id || !['build','plan','chat'].includes(agent)) return null;
+      const voiceProvider = currentVoiceProvider(), cloudConsent = cloudReady();
+      const micMuted = state.voiceMicMuted === true, speakerMuted = state.voiceSpeakerMuted === true;
+      return { sessionID:session.id, directory:session.directory, providerID:model.providerID, modelID:model.id, agent, variant:state.selectedVariants[model.value] || '', voiceProvider, cloudConsent, micMuted, speakerMuted,
+        ready:state.health?.healthy === true && !micMuted && (voiceProvider !== 'nvidia' || cloudConsent) && !state.promptSubmissions.has(session.id) && idleComposer(session.id) };
+    }
+    const sameTarget = (value, job) => Boolean(value && targetKeys.every(key => value[key] === job[key]) && !value.micMuted && (value.voiceProvider !== 'nvidia' || value.cloudConsent));
+    const live = turn => Boolean(!stopped && activeTurn === turn && !turn.controller.signal.aborted && sameTarget(context(), turn.job) && !browserVoiceBusy());
+    const canSubmit = turn => live(turn) && idleComposer(turn.job.sessionID) && state.health?.healthy === true;
+    const request = (body, signal, timeoutMs = 8000, keepalive = false) => {
+      const controller = new AbortController();
+      const cancel = () => controller.abort();
+      if (signal?.aborted) controller.abort(); else signal?.addEventListener('abort',cancel,{once:true});
+      const timer = setTimeout(cancel,timeoutMs);
+      return fetch(route,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:controller.signal,keepalive}).then(response => {
+        if (!response.ok) throw new Error('Desktop Talk relay unavailable.');
+        return response.json();
+      }).finally(() => {clearTimeout(timer);signal?.removeEventListener('abort',cancel);});
+    };
+    const result = (turn,status,extra = {}) => request({action:'result',clientId,id:turn.job.id,status,...extra},turn.controller.signal,15000);
+    function abandon(turn) { if (activeTurn === turn) activeTurn = null; turn.controller.abort(); }
+    function delay(ms, signal) {
+      return new Promise(resolve => {
+        if (signal.aborted) { resolve(); return; }
+        const done = () => { clearTimeout(timer); signal.removeEventListener('abort',done); resolve(); };
+        const timer = setTimeout(done,ms);
+        signal.addEventListener('abort',done,{once:true});
+      });
+    }
+    async function nvidia(action, body, turn) {
+      if (!live(turn) || !cloudReady() || !['transcribe','speak'].includes(action)) throw new Error('NVIDIA consent changed.');
+      const controller = new AbortController(), signal = turn.controller.signal;
+      const cancel = () => controller.abort();
+      signal.addEventListener('abort',cancel,{once:true});
+      const timer = setTimeout(cancel,40000);
+      try {
+        // Same existing, consent-gated local speech endpoint as browser Talk;
+        // no provider key, new origin, client credential or automatic fallback.
+        const response = await fetch(`/workspace/nvidia-speech/${action}`,{method:'POST',credentials:'same-origin',headers:{'Content-Type':action === 'transcribe' ? 'audio/wav' : 'application/json','X-Seneschal-Voice-Consent':'nvidia-trial-v1'},body:action === 'transcribe' ? body : JSON.stringify(body),signal:controller.signal});
+        if (!response.ok) throw new Error('NVIDIA speech unavailable.');
+        return action === 'transcribe' ? await response.json() : await response.arrayBuffer();
+      } finally { clearTimeout(timer); signal.removeEventListener('abort',cancel); }
+    }
+    function capturedWave(base64) {
+      if (typeof base64 !== 'string' || base64.length > 853392) throw new Error('Invalid capture.');
+      const raw = atob(base64);
+      if (raw.length < 44 || raw.length > 640044 || raw.slice(0,4) !== 'RIFF' || raw.slice(8,12) !== 'WAVE') throw new Error('Invalid capture.');
+      return Uint8Array.from(raw,value => value.charCodeAt(0));
+    }
+    function replyWave(buffer) {
+      const bytes = new Uint8Array(buffer);
+      if (bytes.length < 44 || bytes.length > 8 * 1024 * 1024 || String.fromCharCode(...bytes.subarray(0,4)) !== 'RIFF' || String.fromCharCode(...bytes.subarray(8,12)) !== 'WAVE') throw new Error('Invalid speech response.');
+      let raw = '';
+      for (let offset=0;offset<bytes.length;offset+=8192) raw += String.fromCharCode(...bytes.subarray(offset,offset+8192));
+      return btoa(raw);
+    }
+    async function waitForReply(turn,messageID) {
+      const until = Date.now() + 300000;
+      let nextHeartbeat = 0;
+      while (live(turn) && Date.now() < until) {
+        if (pendingPermission(turn.job.sessionID)) return {error:'approval-needed'};
+        if (pendingQuestion()) return {error:'question-needed'};
+        if (Date.now() >= nextHeartbeat) { await result(turn,'waiting'); nextHeartbeat = Date.now() + 12000; }
+        const controller = new AbortController(), signal = turn.controller.signal;
+        const cancel = () => controller.abort(); signal.addEventListener('abort',cancel,{once:true});
+        const timeout = setTimeout(cancel,8000);
+        try {
+          const options = {directory:turn.job.directory,signal:controller.signal};
+          const statuses = await api('/session/status',options);
+          if (!live(turn)) return {error:'context-changed'};
+          const current = statuses?.[turn.job.sessionID];
+          if (statuses && typeof statuses === 'object' && !Array.isArray(statuses) && (current === undefined || (typeof current === 'string' ? current : current?.type || current?.status) === 'idle')) {
+            const messages = await api(`/session/${encodeURIComponent(turn.job.sessionID)}/message`,options);
+            if (!live(turn)) return {error:'context-changed'};
+            // This existing helper rejects stale messages or a later user send
+            // and requires the final, completed answer to our exact message ID.
+            const answer = replyForTypedTurn(messages,{sessionID:turn.job.sessionID,messageID,provider:turn.job.voiceProvider});
+            if (answer.text) return {text:answer.text.slice(0,1000)};
+            if (answer.skip) return {error:'reply-failed'};
+          }
+        } catch { /* Retry reads only. Never resend a prompt or speech request. */ }
+        finally { clearTimeout(timeout); signal.removeEventListener('abort',cancel); }
+        await delay(900,signal);
+      }
+      return {error:live(turn) ? 'reply-failed' : 'context-changed'};
+    }
+    async function run(turn) {
+      let failure = 'transcription-failed';
+      try {
+        if (!canSubmit(turn)) { failure = 'context-changed'; throw new Error('Selected conversation changed.'); }
+        const input = turn.job.input || {};
+        let text;
+        if (turn.job.voiceProvider === 'nvidia') text = (await nvidia('transcribe',capturedWave(input.audioBase64),turn))?.text;
+        else text = input.text;
+        if (typeof text !== 'string' || !text.trim()) { failure = 'empty-input'; throw new Error('No speech recognized.'); }
+        text = text.trim();
+        if (text.length > 4000 || /^\s*\/|@session\[|<referenced-session/i.test(text)) { failure = 'preflight-needed'; throw new Error('Use an ordinary spoken message.'); }
+        // Reconfirm the lease after capture/transcription and immediately
+        // before the ordinary send starts. Cancellation never redelivers.
+        if (syncPending) await syncPending;
+        await sync();
+        if (!canSubmit(turn)) { failure = 'context-changed'; throw new Error('Desktop Talk was stopped.'); }
+        failure = 'preflight-needed';
+        const messageID = nextVoiceMessageID();
+        const accepted = await sendPrompt(text,{desktopVoiceMessageID:messageID,desktopVoiceSignal:turn.controller.signal,desktopVoiceGuard:()=>canSubmit(turn),desktopVoiceReconfirm:async()=>{
+          if (syncPending) await syncPending;
+          await sync();
+          return canSubmit(turn);
+        },desktopVoiceFailure:code=>{failure=code;}});
+        if (!accepted) throw new Error('Message was not confirmed.');
+        if (!live(turn)) return;
+        failure = 'reply-failed';
+        const answer = await waitForReply(turn,messageID);
+        if (answer.error) { failure = answer.error; throw new Error('No exact final reply.'); }
+        if (!live(turn)) return;
+        if (state.voiceSpeakerMuted) { await result(turn,'completed'); return; }
+        failure = 'voice-failed';
+        if (turn.job.voiceProvider === 'nvidia') {
+          const audioBase64 = replyWave(await nvidia('speak',{text:answer.text},turn));
+          if (!live(turn)) return;
+          if (state.voiceSpeakerMuted) await result(turn,'completed');
+          else await result(turn,'speaking',{audioBase64});
+        } else await result(turn,'speaking',{text:answer.text});
+      } catch {
+        if (live(turn)) { try { await result(turn,'error',{message:failure}); } catch {} }
+      } finally { abandon(turn); }
+    }
+    function sync() {
+      if (stopped) return Promise.resolve();
+      if (syncPending) return syncPending;
+      const focused = document.visibilityState === 'visible' && document.hasFocus();
+      syncPending = request({action:'sync',clientId,focused,context:context()}).then(response => {
+        if (activeTurn && (response?.activeID !== activeTurn.job.id || !live(activeTurn))) abandon(activeTurn);
+        const job = response?.job;
+        if (!job || !/^[0-9a-f]{32}$/.test(job.id) || response.activeID !== job.id || seen.has(job.id)) return;
+        seen.add(job.id); if (seen.size > 128) seen.delete(seen.values().next().value);
+        const turn = {job,controller:new AbortController()};
+        if (activeTurn || !sameTarget(context(),job) || !context()?.ready) {
+          void result(turn,'error',{message:'context-changed'}).catch(()=>{}); return;
+        }
+        activeTurn = turn; void run(turn);
+      }).catch(() => { if (activeTurn) abandon(activeTurn); }).finally(() => { syncPending = null; });
+      return syncPending;
+    }
+    const update = () => void sync();
+    let timer = setInterval(update,1000);
+    window.addEventListener('focus',update); window.addEventListener('blur',update);
+    document.addEventListener('visibilitychange',update);
+    window.addEventListener('pagehide',() => {
+      stopped = true; clearInterval(timer); if (activeTurn) abandon(activeTurn);
+      void request({action:'sync',clientId,focused:false,context:null},undefined,2000,true).catch(()=>{});
+    });
+    window.addEventListener('pageshow',() => { if (stopped) { stopped = false; timer = setInterval(update,1000); update(); } });
+    update();
   }
 
   async function init() {
@@ -5082,7 +5874,27 @@
     setTalkState();
     syncMotionState();
     bindEvents();
-    window.SeneschalNvidiaVoice?.init({ stopVoice: () => { if (state.conversationMode) stopConversationMode(false); if (state.speechRecognition) state.speechRecognition.abort(); if (state.mediaRecorder) stopMediaRecording(); } });
+    window.SeneschalUnattendedDocuments?.init({
+      getContext() {
+        const session = selectedSession(), model = selectedModel();
+        if (!session || session.parentID || isBoardSession(session) || isUnattendedSession(session) || !session.directory || !model?.providerID || !model?.id) return null;
+        return { sessionID: session.id, directory: session.directory,
+          project: projectLabel(sessionProject(session)), model: { providerID: model.providerID, modelID: model.id },
+          modelLabel: model.name || model.id, role: state.selectedAgent };
+      },
+      request: body => workspace('/workspace/unattended-document', { method: 'POST', body })
+    });
+    window.SeneschalTaskReferences?.init({
+      getContext() {
+        const session=selectedSession(), model=selectedModel();
+        if(!session || session.parentID || isBoardSession(session) || isUnattendedSession(session) || !session.directory || !model?.providerID || !model?.id) return null;
+        return {sessionId:session.id,directory:session.directory,project:projectLabel(sessionProject(session)),model:{providerID:model.providerID,modelID:model.id},modelLabel:model.name||model.id,agent:state.selectedAgent};
+      },
+      request: body => workspace('/workspace/task-reference-scope', {method:'POST',body})
+    });
+    try { storage.set('seneschal-typed-voice-provider', typedReplyProvider()); } catch {}
+    window.SeneschalNvidiaVoice?.init({ stopVoice: () => { if (state.conversationMode) stopConversationMode(false); if (state.speechRecognition) state.speechRecognition.abort(); if (state.mediaRecorder) stopMediaRecording(); renderVoiceMuteControls(); } });
+    renderVoiceMuteControls(); if (typedReplyProvider() === 'nvidia') void refreshTypedVoiceAvailability();
     bindConnectionRecovery();
     autoSizePrompt();
     renderPulse();
@@ -5090,6 +5902,7 @@
     if (!window.SeneschalAtmosphere) requestAnimationFrame(pixelCityLoop);
     await refreshAll();
     state.permissionTimer = setInterval(pollPermissions, 1200);
+    startDesktopTalkRelay();
   }
 
   window.SeneschalCreator?.configure({ generate: generateExtension, models: () => state.models, currentModel: selectedModel, revealPanels(side = 'right') { if (side === 'left') { state.leftPanelCollapsed = false; storage.set('atelier-left-panel-collapsed', false); if (innerWidth <= 680) $('.sidebar').classList.add('open'); } else { state.rightPanelCollapsed = false; storage.set('atelier-right-panel-collapsed', false); if (innerWidth <= 1120) els.inspector.classList.add('open'); } syncPanelState(); } });
@@ -5162,12 +5975,13 @@
     ['voiceButton talkButton settingsVoiceButton aresTalk', 'Start or stop Talk. Talk sends recognized speech automatically and reads replies using your selected voice service.'],
     ['voiceMenuButton', 'Choose the voice service and review audio settings. This arrow opens settings; it does not start recording.'],
     ['voiceServiceSelect', 'Choose Browser voice or NVIDIA cloud speech. This is separate from your chat model. Cloud speech sends audio and reply text off the PC.'],
+    ['typedVoiceProviderSelect settingsReplyVoiceButton', 'Choose a separate voice for typed replies. Device-local speech stays on your device; NVIDIA requires explicit permission to send new reply text to the provider.'],
     ['nvidiaVoiceConsent', 'Allow audio and reply text to reach NVIDIA’s developer speech service. Trial logging and usage limits may apply; do not use it for secrets.'],
     ['checkNvidiaVoice', 'Check access to NVIDIA voices. This check does not turn on your microphone or promise unlimited free use.'],
     ['micButton', 'Dictate into your draft, or record an audio attachment if dictation is unavailable. Review the draft before sending it.'],
     ['sendButton', 'Send your draft and attachments to the selected AI model. Requests may use provider allowance or incur API charges.'],
-    ['openApprovalButton settingsApprovalButton', 'Choose when tools must ask for permission. Changing the policy is separate from approving an individual action.'],
-    ['approvalSaveButton', 'Save the selected permission policy. This does not approve a tool request already waiting for your decision.'],
+    ['openApprovalButton settingsApprovalButton', 'Review the saved global approval preset and reported engine configuration. Individual action approvals are separate.'],
+    ['approvalSaveButton', 'Save the selected global preset. Restart the host and engine after running tasks finish to activate it. Pending requests are not approved.'],
     ['openBlenderButton settingsBlenderButton', 'Open Blender on the PC. Creative actions still follow the assistant’s tool permissions.'],
     ['protocolButton', 'Inspect connection and tool events for troubleshooting. Logs may contain private project information.'],
     ['openInspectorButton', 'Open Agent Context: permissions, available tools, integrations and workspace activity.'],
@@ -5240,6 +6054,9 @@
     ['aresRetry', 'Try loading the local mascot again. This does not resend your message or switch voice services.'],
     ['aresMotion', 'Pause or resume mascot animation. This does not mute speech or stop the AI task.'],
     ['aresLayoutButton', 'Adjust mascot position, size and camera angle, or dock it in the sidebar.'],
+    ['aresPerformanceStyle', 'Choose expressive, calm or still character performances. The live agent status remains available in every mode.'],
+    ['aresDesktopPresence', 'Enable the separate Windows mascot. It hides while Seneschal has focus and returns when you switch away. Your choice is remembered; click again to turn it off. Only agent status is displayed.'],
+    ['aresDesktopPresenceMenu', 'Turn the separate Windows mascot on or off. It automatically hides while you use Seneschal and returns when you switch away.'],
     ['aresResize', 'Drag to resize the floating mascot, or click for Larger and Smaller options. Arrow keys also resize it.'],
     ['aresCameraHome aresCameraReset', 'Return the camera to the front of the character without moving the mascot card.'],
     ['aresDock', 'Place the mascot in the sidebar so it has its own space above the other sections.'],
@@ -5268,8 +6085,10 @@
     ['creatorWorkspaceDelete creatorViewerDelete', 'Review the confirmation for deleting this feature, its saved inputs and version history. Other features and chats stay intact.'],
     ['creatorDeleteConfirm', 'Permanently delete this selected feature, its saved data and version history. Other features, chats and files are kept.'],
     ['atmosphereFollowTheme', 'Let the wallpaper’s color story follow the interface’s Day or Night theme again.'],
-    ['approvalVoiceAlerts', 'Use a local device voice to announce that an approval is waiting. Request details are not spoken.'],
+    ['approvalVoiceAlerts voiceApprovalAlerts', 'Announce approvals using the selected reply voice. NVIDIA alerts require separate consent; request details are never spoken.'],
+    ['approvalNvidiaSpeechConsent', 'Authorize only the fixed generic NVIDIA approval reminder, independently of chat narration or Talk.'],
     ['approvalRetryButton', 'Retry reading the saved access level from the PC. Nothing is changed or approved by this retry.'],
+    ['approvalRecheckButton', 'Read the engine’s reported permission entries for the selected working folder again. This does not save a preset, approve anything, or restart the engine.'],
     ['aresDockLeft', 'Dock the mascot in the left sidebar so it has its own space rather than floating above the chat.'],
     ['creatorGuide guideOpen', 'Open the built-in guides to learn how workspace features work without sending a model request.'],
     ['creatorTargetManage', 'Browse and manage installed features and saved workspace designs. Opening this view does not change them.'],
@@ -5358,14 +6177,14 @@
   };
   const rules = [
     ['[data-voice-mute="mic"]', node => node.getAttribute('aria-pressed') === 'true' ? 'Unmute the microphone. Talk can then capture and automatically send new spoken turns.' : 'Stop microphone capture without stopping the AI task. Unsent recorded audio is discarded; audio already sent cannot be taken back.'],
-    ['[data-voice-mute="speaker"]', node => node.getAttribute('aria-pressed') === 'true' ? 'Let future replies play aloud again. Old muted replies will not be replayed.' : 'Stop spoken playback and keep future replies text-only until you unmute. The microphone and AI task are separate.'],
+    ['[data-voice-mute="speaker"]', node => node.getAttribute('aria-pressed') === 'true' ? 'Let new replies play aloud after your next send. Muted or older replies are never replayed.' : 'Stop current speech immediately and keep new replies text-only until unmuted. You can hear typed replies as well as Talk. The microphone and agent task are independent.'],
     ['[data-reply="once"]', 'Allow only this waiting tool request. Check the requested command or action first.'],
     ['[data-reply="always"]', 'Remember approval for matching actions in this conversation. This grants more freedom than Allow once.'],
     ['[data-reply="reject"]', 'Deny this tool request. The tool is not approved; work already completed is not undone.'],
     ['[data-check-permission]', 'Check whether the PC received your earlier decision. This does not send the decision again.'],
-    ['input[name="approvalProfile"][value="recommended"]', 'Let safe reads run automatically; ask before edits, commands and external actions. Save to apply this policy.'],
-    ['input[name="approvalProfile"][value="strict"]', 'Ask before reading files as well as other tool actions. This is more cautious but interrupts more often. Save to apply.'],
-    ['input[name="approvalProfile"][value="trusted"]', 'Let Build edit files and run commands without asking. Use only for projects you trust; external actions still ask. Save to apply.'],
+    ['input[name="approvalProfile"][value="recommended"]', 'Save the global preset for safe automatic reads and approvals before edits, commands and external actions. Restart the engine to activate it.'],
+    ['input[name="approvalProfile"][value="strict"]', 'Add approval before reads to the global preset. This is more cautious but interrupts more often. Restart the engine after saving.'],
+    ['input[name="approvalProfile"][value="trusted"]', 'Reduce prompts for Build edits and commands globally, not just for this project. Other actions and overrides may still need approval. Restart the engine after saving.'],
     ['.project-item', 'Open this project’s conversations and use its folder for future work.'],
     ['.project-rename-button', 'Rename the project’s sidebar label, not its folder on disk.'],
     ['.project-delete-button', 'Remove this project from the sidebar. Its folder, files and engine conversations are kept.'],
@@ -5746,7 +6565,9 @@ Mascot|شخصیت
 Hidden|پنهان
 Voice|صدا
 Voice service|سرویس صدا
+Talk / microphone service|سرویس مکالمه و میکروفون
 Browser voice|صدای مرورگر
+Browser · device-local voice|مرورگر · صدای محلی دستگاه
 NVIDIA cloud · developer trial|ابر NVIDIA · نسخهٔ آزمایشی توسعه‌دهندگان
 Mute mic|قطع میکروفون
 Mute microphone|قطع میکروفون
@@ -5754,6 +6575,70 @@ Unmute mic|وصل میکروفون
 Unmute microphone|وصل میکروفون
 Mute speaker|قطع صدای خروجی
 Unmute speaker|وصل صدای خروجی
+Speaker on — reads new typed replies|صدا روشن است — پاسخ‌های متنی تازه خوانده می‌شوند
+Speaker muted — unmute for future replies|صدا قطع است — برای پاسخ‌های بعدی وصل کنید
+Spoken replies|خواندن صوتی پاسخ‌ها
+Spoken typed replies|خواندن صوتی پاسخ‌های متنی
+Reply voice provider|ارائه‌دهندهٔ صدای پاسخ
+Choose the mascot's narration voice and review cloud consent|انتخاب صدای خواندن پاسخ‌های شخصیت و بررسی رضایت‌نامهٔ ابری
+Choose how the mascot reads replies to typed messages, independently of Talk and the microphone. Playback may continue when the workspace is minimized; older replies and other conversations are never read automatically.|نحوهٔ خواندن پاسخ به پیام‌های متنی را مستقل از مکالمه و میکروفون انتخاب کنید. پخش ممکن است هنگام کوچک بودن برنامه ادامه یابد؛ پاسخ‌های قدیمی و گفت‌وگوهای دیگر خودکار خوانده نمی‌شوند.
+Choose the voice for typed replies and optional approval alerts. Talk and the microphone have a separate service below. Older replies and other conversations are never read automatically.|صدای پاسخ‌های متنی و اعلان‌های اختیاری مجوز را انتخاب کنید. سرویس مکالمه و میکروفون جداگانه در پایین قرار دارد. پاسخ‌های قدیمی و گفت‌وگوهای دیگر خودکار خوانده نمی‌شوند.
+New approval requests can trigger a brief spoken reminder. No request details are spoken. Alerts follow the reply voice provider; the speaker switch controls both.|درخواست‌های تازهٔ مجوز می‌توانند یک یادآوری صوتی کوتاه داشته باشند. جزئیات درخواست خوانده نمی‌شود. اعلان‌ها از ارائه‌دهندهٔ صدای پاسخ استفاده می‌کنند و کلید بلندگو هر دو را کنترل می‌کند.
+With NVIDIA alerts enabled, a fixed English reminder is sent to NVIDIA. The service may log this request. No chat, files, approval details or microphone audio are sent for these alerts.|با فعال شدن اعلان‌های NVIDIA، یک یادآوری ثابت انگلیسی به NVIDIA فرستاده می‌شود. سرویس ممکن است این درخواست را ثبت کند. هیچ گفت‌وگو، فایل، جزئیات مجوز یا صدای میکروفون برای این اعلان‌ها ارسال نمی‌شود.
+I separately agree to NVIDIA cloud speech for generic approval alerts.|به‌صورت جداگانه با گفتار ابری NVIDIA برای اعلان‌های عمومی مجوز موافقم.
+Voice approval alerts are off.|اعلان‌های صوتی مجوز خاموش هستند.
+Speaker off. Approval alerts stay on screen.|بلندگو خاموش است. اعلان‌های مجوز روی صفحه باقی می‌مانند.
+Approval alerts are silent until you accept separate NVIDIA alert consent. No Browser voice is used.|اعلان‌های مجوز تا پذیرش رضایت جداگانهٔ NVIDIA بی‌صدا هستند. از صدای مرورگر استفاده نمی‌شود.
+Approval alerts use NVIDIA English speech only. No Browser fallback.|اعلان‌های مجوز فقط از گفتار انگلیسی NVIDIA استفاده می‌کنند. صدای مرورگر جایگزین نمی‌شود.
+Approval alerts use Browser device-local speech only.|اعلان‌های مجوز فقط از گفتار محلی مرورگر استفاده می‌کنند.
+NVIDIA approval speech failed. No Browser voice was used.|پخش اعلان مجوز NVIDIA ناموفق بود. از صدای مرورگر استفاده نشد.
+Approval speech is unavailable on this device. The alert stays on screen.|گفتار مجوز در این دستگاه در دسترس نیست. اعلان روی صفحه باقی می‌ماند.
+Announcing approval with NVIDIA.|در حال اعلام مجوز با NVIDIA.
+Preparing NVIDIA approval speech…|در حال آماده‌سازی گفتار مجوز NVIDIA…
+Last approval alert: NVIDIA English speech.|آخرین اعلان مجوز: گفتار انگلیسی NVIDIA.
+Announcing approval with Browser device-local speech.|در حال اعلام مجوز با گفتار محلی مرورگر.
+Last approval alert: Browser device-local speech.|آخرین اعلان مجوز: گفتار محلی مرورگر.
+Waiting to read your new reply with NVIDIA.|در انتظار خواندن پاسخ تازهٔ شما با NVIDIA.
+Waiting to read your new reply with Browser device-local speech.|در انتظار خواندن پاسخ تازهٔ شما با گفتار محلی مرورگر.
+Your new reply was read aloud with NVIDIA.|پاسخ تازهٔ شما با NVIDIA بلند خوانده شد.
+Your new reply was read aloud with Browser device-local speech.|پاسخ تازهٔ شما با گفتار محلی مرورگر بلند خوانده شد.
+Reading your new reply aloud with NVIDIA.|در حال خواندن پاسخ تازهٔ شما با NVIDIA.
+Reading your new reply aloud with Browser device-local speech.|در حال خواندن پاسخ تازهٔ شما با گفتار محلی مرورگر.
+Preparing NVIDIA spoken reply.|در حال آماده‌سازی پاسخ صوتی NVIDIA.
+Choose the voice service for Talk and microphone recording.|سرویس صدا برای مکالمه و ضبط میکروفون را انتخاب کنید.
+NVIDIA receives the text of new typed replies (up to 1,000 characters, English speech trial), not microphone audio. Trial inputs and outputs may be logged; avoid sensitive content. No paid fallback is used.|سرویس NVIDIA متن پاسخ‌های متنی تازه را دریافت می‌کند (حداکثر ۱۰۰۰ نویسه، گفتار آزمایشی انگلیسی)، نه صدای میکروفون. ورودی و خروجی نسخهٔ آزمایشی ممکن است ثبت شوند؛ از محتوای حساس پرهیز کنید. هیچ سرویس پولی جایگزینی استفاده نمی‌شود.
+I agree to send new typed replies to NVIDIA for speech.|با ارسال پاسخ‌های متنی تازه به NVIDIA برای تبدیل متن به گفتار موافقم.
+Recheck voice setup|بررسی دوبارهٔ تنظیمات صدا
+Checking NVIDIA voice setup…|در حال بررسی تنظیمات صدای NVIDIA…
+NVIDIA reply voice is unavailable in this app version. Restart or update Seneschal.|صدای پاسخ NVIDIA در این نسخه در دسترس نیست. سنشال را راه‌اندازی مجدد یا به‌روزرسانی کنید.
+NVIDIA is configured. New typed replies use cloud speech; trial access is checked during playback.|NVIDIA پیکربندی شده است. پاسخ‌های متنی تازه از گفتار ابری استفاده می‌کنند؛ دسترسی آزمایشی هنگام پخش بررسی می‌شود.
+NVIDIA is configured. Accept typed-reply consent to enable its narration.|NVIDIA پیکربندی شده است. برای فعال شدن خواندن پاسخ‌ها رضایت‌نامهٔ پاسخ‌های متنی را بپذیرید.
+NVIDIA voice is not configured on this PC. Connect NVIDIA in Providers, then recheck voice setup.|صدای NVIDIA روی این رایانه پیکربندی نشده است. در بخش ارائه‌دهندگان به NVIDIA متصل شوید و سپس تنظیمات صدا را دوباره بررسی کنید.
+The running host has not loaded NVIDIA voice. Restart Seneschal after finishing active tasks.|میزبان در حال اجرا صدای NVIDIA را بارگذاری نکرده است. پس از پایان کارهای فعال سنشال را راه‌اندازی مجدد کنید.
+Could not check NVIDIA voice setup. Reconnect and recheck; no alternate voice will be used.|بررسی تنظیمات صدای NVIDIA ممکن نبود. دوباره متصل و بررسی کنید؛ صدای جایگزینی استفاده نمی‌شود.
+NVIDIA narration needs your typed-reply consent. No alternative voice will be used.|خواندن پاسخ با NVIDIA به رضایت شما برای پاسخ‌های متنی نیاز دارد. صدای جایگزینی استفاده نمی‌شود.
+NVIDIA spoken replies are unavailable. Review typed-reply consent; no alternative voice was used.|خواندن پاسخ با NVIDIA در دسترس نیست. رضایت‌نامهٔ پاسخ‌های متنی را بررسی کنید؛ صدای جایگزینی استفاده نشد.
+Speaker on. New typed replies will use NVIDIA.|صدا روشن است. پاسخ‌های متنی تازه از NVIDIA استفاده می‌کنند.
+On · New typed replies|روشن · پاسخ‌های متنی تازه
+Off · Text only|خاموش · فقط متن
+Read new chat responses without using the microphone|خواندن پاسخ‌های تازه بدون استفاده از میکروفون
+Speaker off. No replies will be read aloud.|صدا خاموش است. پاسخ‌ها بلند خوانده نمی‌شوند.
+Speaker on. New typed replies will be read aloud.|صدا روشن است. پاسخ‌های متنی تازه بلند خوانده می‌شوند.
+New replies to messages you send are read aloud without the microphone, using a device-local voice by default. Playback may continue while this workspace is minimized. Older replies and other conversations are never read automatically. Very long replies may be shortened; the full text stays in chat.|پاسخ‌های تازه به پیام‌هایی که می‌فرستید بدون میکروفون با صدای محلی دستگاه خوانده می‌شوند. پخش می‌تواند هنگام کوچک بودن برنامه ادامه یابد. پاسخ‌های قدیمی و گفت‌وگوهای دیگر خودکار خوانده نمی‌شوند. پاسخ‌های بسیار طولانی ممکن است کوتاه شوند؛ متن کامل در گفت‌وگو باقی می‌ماند.
+Also send new typed replies to NVIDIA for speech.|پاسخ‌های متنی تازه نیز برای تبدیل به گفتار به NVIDIA فرستاده شوند.
+Optional. Otherwise typed replies stay with a device-local voice, even when NVIDIA is selected for Talk. This also applies to the originating workspace while minimized. The NVIDIA trial reads up to 1,000 characters; the full reply stays in chat.|اختیاری. در غیر این صورت پاسخ‌های متنی با صدای محلی دستگاه خوانده می‌شوند، حتی وقتی NVIDIA برای مکالمه انتخاب شده است. این گزینه در فضای کاری مبدأ هنگام کوچک بودن برنامه نیز اعمال می‌شود. نسخهٔ آزمایشی NVIDIA حداکثر ۱۰۰۰ نویسه را می‌خواند؛ پاسخ کامل در گفت‌وگو باقی می‌ماند.
+Waiting to read your new reply.|در انتظار خواندن پاسخ تازهٔ شما.
+Spoken reply waiting expired. The full answer stays in chat.|مهلت انتظار برای پخش صوتی پایان یافت. پاسخ کامل در گفت‌وگو باقی می‌ماند.
+Your new reply was read aloud.|پاسخ تازهٔ شما بلند خوانده شد.
+Reading your new reply aloud.|در حال خواندن پاسخ تازهٔ شما.
+Preparing spoken reply.|در حال آماده‌سازی پاسخ صوتی.
+NVIDIA spoken replies are unavailable. Review Voice consent; no alternative service was used.|خواندن پاسخ با NVIDIA در دسترس نیست. رضایت‌نامهٔ صدا را بررسی کنید؛ سرویس جایگزینی استفاده نشد.
+Spoken reply playback timed out. The full answer stays in chat.|مهلت پخش پاسخ صوتی پایان یافت. پاسخ کامل در گفت‌وگو باقی می‌ماند.
+NVIDIA could not read this reply. The full answer stays in chat.|NVIDIA نتوانست این پاسخ را بخواند. پاسخ کامل در گفت‌وگو باقی می‌ماند.
+This browser does not support local spoken replies. The full answer stays in chat.|این مرورگر از پاسخ صوتی محلی پشتیبانی نمی‌کند. پاسخ کامل در گفت‌وگو باقی می‌ماند.
+No matching device-local voice is available. Install a browser or Windows voice; the full answer stays in chat.|صدای محلی مناسب در دستگاه موجود نیست. یک صدای مرورگر یا ویندوز نصب کنید؛ پاسخ کامل در گفت‌وگو باقی می‌ماند.
+Browser playback needs a user interaction. Send your next message normally to try again.|پخش مرورگر به تعامل کاربر نیاز دارد. پیام بعدی را به‌صورت عادی بفرستید تا دوباره تلاش شود.
+The browser could not play this reply. The full answer stays in chat.|مرورگر نتوانست این پاسخ را پخش کند. پاسخ کامل در گفت‌وگو باقی می‌ماند.
 Mic on · Speaker on|میکروفون و صدای خروجی روشن
 Mic muted · Speaker on|میکروفون قطع؛ صدای خروجی روشن
 Mic on · Speaker muted|میکروفون روشن؛ صدای خروجی قطع
@@ -5837,6 +6722,7 @@ Conversation voice|صدای مکالمه
 Turn-by-turn · Ready|نوبت‌به‌نوبت · آماده
 Approval policy|سیاست اجازه‌ها
 Ask before action|پیش از اقدام اجازه بگیر
+Global presets|پیش‌تنظیم‌های سراسری
 Private backups · PC only|پشتیبان خصوصی · فقط روی رایانه
 Verified history snapshots|نسخهٔ بررسی‌شده از تاریخچه
 Commands|فرمان‌ها
@@ -5907,6 +6793,8 @@ Ask for approval|دریافت اجازه
 Recommended|پیشنهادی
 Always ask|همیشه اجازه بگیر
 Trusted project|پروژهٔ مورد اعتماد
+Trusted Build (global)|اجرای مورد اعتماد (سراسری)
+Global approval policy|سیاست مجوزهای سراسری
 Save policy|ذخیرهٔ سیاست
 Companion space|فضای همراه
 Conversation space|فضای گفت‌وگو
@@ -6095,6 +6983,24 @@ Live|فعال
 Unavailable|در دسترس نیست
 Listening|در حال شنیدن
 Speaking|در حال صحبت
+Agent working|عامل در حال کار است
+Using tools|در حال استفاده از ابزارها
+Reading project material|در حال خواندن مطالب پروژه
+Researching information|در حال پژوهش اطلاعات
+Making changes|در حال اعمال تغییرات
+Organizing a plan|در حال تنظیم برنامه
+Character animation|پویانمایی شخصیت
+Expressive · full performance|پر جنب‌وجوش · اجرای کامل
+Professional · calm motion|حرفه‌ای · حرکت آرام
+Minimal · still expressions|مینیمال · حالت‌های ثابت
+Choose how animated the mascot is. Status and speech still work in Minimal mode.|میزان تحرک شخصیت را انتخاب کنید. وضعیت و گفتار در حالت مینیمال نیز کار می‌کنند.
+Choose expressive, calm or still character performances. The live agent status remains available in every mode.|اجرای پویانمایی شخصیت را پرتحرک، آرام یا ثابت انتخاب کنید. وضعیت زندهٔ عامل در همهٔ حالت‌ها در دسترس است.
+Tool finished|کار ابزار پایان یافت
+Approval needed|نیاز به تأیید
+Answer needed|نیاز به پاسخ
+Turn ended|نوبت پایان یافت
+Agent reported an error|عامل خطا گزارش کرده است
+Connection unavailable|اتصال در دسترس نیست
 Thinking…|در حال بررسی…
 Loading|در حال بارگذاری
 Search|جست‌وجو
@@ -6152,6 +7058,47 @@ Six actions · use the buttons, numbered keys, or scene hotspots.|شش تعام�
 Archiving hides a session locally without deleting its OpenCode conversation. Restore any session to return it to the sidebar.|بایگانی، گفت‌وگو را فقط در این رابط پنهان می‌کند و آن را از OpenCode حذف نمی‌کند. با بازگردانی، دوباره در نوار کناری دیده می‌شود.
 Connect a provider directly. Your key is sent only to the local OpenCode engine and is never saved by this page.|مستقیم به ارائه‌دهنده متصل شوید. کلید شما فقط به موتور محلی OpenCode فرستاده می‌شود و این صفحه آن را ذخیره نمی‌کند.
 Choose how much freedom Build mode receives. Plan mode always remains read-only.|آزادی عمل حالت اجرا را انتخاب کنید. حالت برنامه‌ریزی همیشه فقط‌خواندنی می‌ماند.
+Choose a saved global preset, not a permission grant for one project. Plan and Chat remain restricted; project, agent and conversation rules may still require approvals.|یک پیش‌تنظیم سراسری را انتخاب کنید، نه مجوزی برای تنها یک پروژه. حالت‌های برنامه‌ریزی و گفت‌وگو محدود می‌مانند؛ قوانین پروژه، عامل و گفت‌وگو همچنان ممکن است نیاز به تأیید داشته باشند.
+Reading saved preset…|در حال خواندن پیش‌تنظیم ذخیره‌شده…
+Saved preset estimate shown below. This is not a verified active policy.|برآورد پیش‌تنظیم ذخیره‌شده در پایین نمایش داده می‌شود. این سیاست فعالِ تأییدشده نیست.
+Saved preset unavailable.|پیش‌تنظیم ذخیره‌شده در دسترس نیست.
+Engine configuration not checked.|تنظیمات موتور بررسی نشده است.
+Checking reported engine configuration…|در حال بررسی تنظیمات گزارش‌شدهٔ موتور…
+Engine-reported Build entries for this conversation’s actual working folder.|تنظیمات حالت اجرا که موتور برای پوشهٔ کاری واقعی این گفت‌وگو گزارش کرده است.
+Before leaving a task running|پیش از ترک کار در حال اجرا
+Recheck engine|بازبینی موتور
+Recheck active engine permissions|بازبینی مجوزهای گزارش‌شدهٔ موتور
+Selected role|نقش انتخاب‌شده
+Actual working folder|پوشهٔ کاری واقعی
+Build file edits|ویرایش فایل در حالت اجرا
+Build commands|فرمان‌های حالت اجرا
+Build skills|مهارت‌های حالت اجرا
+Outside working folder|خارج از پوشهٔ کاری
+Delegation|واگذاری وظیفه
+Web fetch|دریافت از وب
+Web search|جست‌وجوی وب
+Saved Trusted Build differs from the engine's reported entries. The engine may need a restart, or a more specific rule may override the preset.|اجرای مورد اعتمادِ ذخیره‌شده با تنظیمات گزارش‌شدهٔ موتور متفاوت است. ممکن است موتور نیاز به راه‌اندازی دوباره داشته باشد یا یک قانون خاص‌تر بر پیش‌تنظیم اولویت داشته باشد.
+The selected role is not standard Build. Its own restrictions can require decisions even when the global Build preset is Trusted.|نقش انتخاب‌شده حالت اجرای استاندارد نیست. محدودیت‌های این نقش حتی با پیش‌تنظیم مورد اعتماد ممکن است به تأیید نیاز داشته باشند.
+The engine reports allow for Build edits and commands here. Other tools, project boundaries and conversation rules can still require approval.|موتور برای ویرایش و فرمان‌های اجرای این پوشه مجوز گزارش می‌دهد. ابزارهای دیگر، مرز پروژه و قوانین گفت‌وگو همچنان ممکن است نیاز به تأیید داشته باشند.
+The engine does not report both Build edits and commands as allow. Expect approval requests; this is not an unattended-work guarantee.|موتور مجوز هر دو گروه ویرایش و فرمان را گزارش نمی‌دهد. انتظار درخواست تأیید داشته باشید؛ این تضمین اجرای بدون حضور نیست.
+Check that the task uses the intended project folder and review any additional permissions it needs before leaving. Actions outside your approved scope can still pause the task.|پیش از رفتن بررسی کنید که کار در پوشهٔ پروژهٔ مورد نظر انجام می‌شود و مجوزهای اضافی لازم را مرور کنید. اقدامات خارج از محدودهٔ تأییدشده همچنان می‌توانند کار را متوقف کنند.
+Select a project to check reported engine configuration.|برای بررسی تنظیمات گزارش‌شدهٔ موتور یک پروژه انتخاب کنید.
+Build file edits:|ویرایش فایل در حالت اجرا:
+Build commands:|فرمان‌های حالت اجرا:
+Pattern rules|قواعد الگویی
+allow|مجاز
+ask|درخواست مجوز
+deny|غیرمجاز
+These are reported configuration entries, not a guarantee of how an individual request will be decided.|این موارد تنظیمات گزارش‌شده‌اند، نه تضمینی دربارهٔ نتیجهٔ یک درخواست مشخص.
+After saving, finish running tasks and restart Seneschal and its OpenCode engine. Reloading or closing a browser alone does not activate the new policy. The installed restart helper, scripts/restart-seneschal.ps1, asks for confirmation.|پس از ذخیره، کارهای در حال اجرا را تمام کنید و Seneschal و موتور OpenCode آن را دوباره راه‌اندازی کنید. تازه‌سازی یا بستن تنها مرورگر سیاست جدید را فعال نمی‌کند. ابزار راه‌اندازی نصب‌شده scripts/restart-seneschal.ps1 از شما تأیید می‌خواهد.
+Your phone can review the saved global preset and answer individual approval requests. Change the preset on the host PC.|تلفن شما می‌تواند پیش‌تنظیم سراسری ذخیره‌شده را مشاهده و به درخواست‌های مجوز پاسخ دهد. پیش‌تنظیم را در رایانهٔ میزبان تغییر دهید.
+Policy saved. Activation has not been verified. Follow the restart instructions below.|سیاست ذخیره شد. فعال شدن آن تأیید نشده است. راهنمای راه‌اندازی دوباره را در پایین دنبال کنید.
+The saved policy could not be confirmed. Reopen this panel to check it.|ذخیرهٔ سیاست تأیید نشد. برای بررسی، این پنل را دوباره باز کنید.
+Could not read your current access level. Nothing changed. Check the PC connection and try again.|سطح دسترسی فعلی قابل خواندن نبود. هیچ چیز تغییر نکرد. ارتباط رایانه را بررسی و دوباره تلاش کنید.
+Approval policy saved. Finish running tasks and restart Seneschal and OpenCode, not just the browser.|سیاست مجوز ذخیره شد. کارهای در حال اجرا را تمام کنید و Seneschal و OpenCode را دوباره راه‌اندازی کنید، نه فقط مرورگر را.
+Reported configuration entries; actual approvals may differ.|موارد تنظیمات گزارش‌شده؛ مجوزهای واقعی ممکن است متفاوت باشند.
+Current project permission configuration is unavailable.|تنظیمات مجوزهای پروژهٔ فعلی در دسترس نیست.
+This preset reduces prompts for Build edits and commands across projects; it is not unrestricted access. Skills, external folders, web and browser tools, and delegated tasks can still ask.|این پیش‌تنظیم پرسش‌ها را برای ویرایش و فرمان‌های حالت اجرا در پروژه‌ها کاهش می‌دهد؛ دسترسی نامحدود نیست. مهارت‌ها، پوشه‌های خارجی، ابزارهای وب و مرورگر و وظایف واگذارشده همچنان ممکن است اجازه بخواهند.
 Safe reads run automatically; edits, commands, browser, Blender, and external actions ask first.|خواندن امن خودکار انجام می‌شود؛ ویرایش، فرمان‌ها، مرورگر، Blender و اقدامات خارجی ابتدا اجازه می‌خواهند.
 Also asks before reading files. Safest, but produces many interruptions.|پیش از خواندن فایل هم اجازه می‌گیرد. محتاطانه‌ترین حالت است، ولی وقفه‌های بیشتری دارد.
 Build may edit files and run commands without asking. External, browser, and Blender actions still ask.|حالت اجرا می‌تواند بدون پرسش فایل ویرایش کند و فرمان اجرا کند. اقدامات خارجی، مرورگر و Blender همچنان اجازه می‌خواهند.
@@ -6167,6 +7114,7 @@ Rules that apply to every conversation, model, and project.|قوانینی که 
 Architecture, goals, conventions, and boundaries for only the selected project.|ساختار، هدف‌ها، قراردادها و محدودیت‌های مخصوص پروژهٔ انتخاب‌شده
 Extra system guidance applied privately when you choose Build or Plan.|راهنمای اضافی سیستم که در حالت اجرا یا برنامه‌ریزی اعمال می‌شود
 These notes cannot grant tools or bypass permissions. The permission inspector remains authoritative.|این یادداشت‌ها نمی‌توانند ابزار مجاز کنند یا اجازه‌ها را دور بزنند. تنظیمات بخش اجازه‌ها تعیین‌کننده است.
+These notes cannot grant tools or bypass permissions. The OpenCode engine remains authoritative.|این یادداشت‌ها نمی‌توانند ابزار مجاز کنند یا اجازه‌ها را دور بزنند. موتور OpenCode تعیین‌کننده است.
 Create expertise once, then activate one or several skills for upcoming requests.|دانش تخصصی را یک‌بار بنویسید و یک یا چند مهارت را برای درخواست‌های بعدی فعال کنید.
 Paste a GitHub repository, SKILL.md link, or skill folder. We inspect it first; nothing is installed until you approve it.|پیوند مخزن GitHub، فایل SKILL.md یا پوشهٔ مهارت را وارد کنید. ابتدا بررسی می‌شود؛ تا تأیید نکنید چیزی نصب نمی‌شود.
 Checked skills are requested automatically. The model loads their full instructions only when needed.|مهارت‌های علامت‌خورده خودکار درخواست می‌شوند. مدل فقط در صورت نیاز متن کامل دستورالعمل آن‌ها را می‌خواند.
@@ -6260,12 +7208,14 @@ No waiting approvals|هیچ درخواست اجازه‌ای منتظر نیست
     voiceButton: 'مکالمه را شروع یا متوقف کنید. گفتار تشخیص‌داده‌شده خودکار ارسال و پاسخ با سرویس انتخابی خوانده می‌شود.',
     voiceMenuButton: 'سرویس صدا و تنظیمات آن را انتخاب کنید. این پیکان فقط تنظیمات را باز می‌کند و ضبط را شروع نمی‌کند.',
     voiceServiceSelect: 'صدای مرورگر یا گفتار ابری NVIDIA را انتخاب کنید؛ جدا از مدل گفت‌وگوست. سرویس ابری، صدا و متن پاسخ را خارج از رایانه پردازش می‌کند.',
+    typedVoiceProviderSelect: 'صدای جداگانه برای پاسخ‌های متنی انتخاب کنید. گفتار محلی روی دستگاه می‌ماند؛ NVIDIA برای ارسال متن پاسخ تازه به رضایت صریح شما نیاز دارد.',
+    settingsReplyVoiceButton: 'صدای شخصیت برای خواندن پاسخ‌های متنی را انتخاب کنید و رضایت‌نامهٔ ابری را بررسی کنید. این تنظیم از میکروفون مستقل است.',
     nvidiaVoiceConsent: 'اجازه دهید صدا و متن پاسخ به سرویس آزمایشی NVIDIA برسد. ثبت داده و محدودیت مصرف ممکن است اعمال شود؛ اطلاعات محرمانه نفرستید.',
     checkNvidiaVoice: 'دسترسی به صداهای NVIDIA را بررسی کنید. این کار میکروفون را روشن نمی‌کند و رایگان بودن نامحدود را تضمین نمی‌کند.',
     micButton: 'گفتار را به پیش‌نویس اضافه کنید؛ اگر دیکته موجود نباشد، فایل صوتی ضبط کنید. پیش از ارسال، پیش‌نویس را بررسی کنید.',
     sendButton: 'پیش‌نویس و پیوست‌ها را به مدل انتخابی بفرستید. ممکن است از سهمیه کم شود یا هزینهٔ API داشته باشد.',
-    openApprovalButton: 'تعیین کنید ابزارها چه زمانی اجازه بخواهند. تغییر سیاست، درخواست منتظر را تأیید نمی‌کند.',
-    approvalSaveButton: 'سیاست انتخابی را ذخیره کنید. درخواست ابزار که منتظر تصمیم است با این کار تأیید نمی‌شود.',
+    openApprovalButton: 'پیش‌تنظیم سراسری مجوز ذخیره‌شده و تنظیمات گزارش‌شدهٔ موتور را بررسی کنید. اجازهٔ هر اقدام جداست.',
+    approvalSaveButton: 'پیش‌تنظیم سراسری انتخابی را ذخیره کنید. پس از پایان کارها، میزبان و موتور را دوباره راه‌اندازی کنید تا فعال شود. درخواست‌های منتظر تأیید نمی‌شوند.',
     openBlenderButton: 'Blender را روی رایانه باز کنید. اقدامات آن همچنان تابع اجازه‌های ابزار هستند.',
     protocolButton: 'گزارش اتصال و ابزارها را برای رفع اشکال ببینید. گزارش‌ها ممکن است اطلاعات خصوصی پروژه داشته باشند.',
     openInspectorButton: 'وضعیت عامل، اجازه‌ها، ابزارهای موجود، اتصال‌ها و فعالیت فضای کار را باز کنید.',
@@ -6338,6 +7288,8 @@ No waiting approvals|هیچ درخواست اجازه‌ای منتظر نیست
     aresRetry: 'بارگذاری شخصیت محلی را دوباره امتحان کنید. پیام دوباره ارسال یا سرویس صدا عوض نمی‌شود.',
     aresMotion: 'حرکت شخصیت را متوقف یا ادامه دهید. صدا و کار هوش مصنوعی متوقف نمی‌شوند.',
     aresLayoutButton: 'جای کارت، اندازه و زاویهٔ دوربین را تنظیم کنید یا آن را در نوار کناری قرار دهید.',
+    aresDesktopPresence: 'همراه جداگانهٔ ویندوز را فعال کنید. هنگام کار با سنشال پنهان می‌شود و با رفتن به برنامهٔ دیگر بازمی‌گردد. انتخاب شما ذخیره می‌شود؛ برای خاموش کردن دوباره کلیک کنید. فقط وضعیت عامل نمایش داده می‌شود.',
+    aresDesktopPresenceMenu: 'همراه جداگانهٔ ویندوز را روشن یا خاموش کنید. هنگام کار با سنشال خودکار پنهان می‌شود و با رفتن به برنامهٔ دیگر بازمی‌گردد.',
     aresResize: 'برای تغییر اندازه، دستگیره را بکشید یا برای گزینه‌های بزرگ‌تر و کوچک‌تر کلیک کنید. کلیدهای جهت‌دار هم اندازه را تغییر می‌دهند.',
     aresCameraHome: 'دوربین را روبه‌روی شخصیت برگردانید، بدون جابه‌جایی کارت.',
     aresDock: 'شخصیت را در جای مخصوص بالای بخش‌های دیگر نوار کناری قرار دهید.',
@@ -6366,8 +7318,11 @@ No waiting approvals|هیچ درخواست اجازه‌ای منتظر نیست
     creatorWorkspaceDelete: 'تأیید حذف این ابزار، ورودی‌های ذخیره‌شده و تاریخچهٔ نسخه‌هایش را بررسی کنید. ابزارها و گفت‌وگوهای دیگر حفظ می‌شوند.',
     creatorDeleteConfirm: 'ابزار انتخابی، داده‌های ذخیره‌شده و تاریخچهٔ نسخه‌های آن را برای همیشه حذف کنید. ابزارها، گفت‌وگوها و فایل‌های دیگر حفظ می‌شوند.',
     atmosphereFollowTheme: 'داستان رنگی پس‌زمینه دوباره از حالت روز یا شب رابط پیروی کند.',
-    approvalVoiceAlerts: 'با صدای محلی دستگاه اعلام کنید که اجازه‌ای منتظر است. جزئیات درخواست خوانده نمی‌شود.',
+    approvalVoiceAlerts: 'با صدای انتخاب‌شدهٔ پاسخ، درخواست مجوز را اعلام کنید. اعلان NVIDIA به رضایت جداگانه نیاز دارد؛ جزئیات درخواست هرگز خوانده نمی‌شود.',
+    voiceApprovalAlerts: 'با صدای انتخاب‌شدهٔ پاسخ، درخواست مجوز را اعلام کنید. اعلان NVIDIA به رضایت جداگانه نیاز دارد؛ جزئیات درخواست هرگز خوانده نمی‌شود.',
+    approvalNvidiaSpeechConsent: 'فقط یادآوری عمومی ثابت NVIDIA را، مستقل از خواندن گفت‌وگو یا مکالمه، مجاز کنید.',
     approvalRetryButton: 'خواندن سطح دسترسی ذخیره‌شده از رایانه را دوباره امتحان کنید. با این تلاش چیزی تغییر یا تأیید نمی‌شود.',
+    approvalRecheckButton: 'تنظیمات مجوز گزارش‌شدهٔ موتور برای پوشهٔ کاری انتخاب‌شده را دوباره بخوانید؛ این کار چیزی را ذخیره یا تأیید نمی‌کند و موتور را دوباره راه‌اندازی نمی‌کند.',
     aresDockLeft: 'شخصیت را به نوار کناری چپ منتقل کنید تا به‌جای شناور بودن روی گفت‌وگو جای مخصوص داشته باشد.',
     creatorGuide: 'راهنماهای داخلی کار با قابلیت‌های فضای کار را بدون فرستادن درخواست به مدل باز کنید.',
     creatorTargetManage: 'ابزارهای نصب‌شده و طرح‌های ذخیره‌شدهٔ فضای کار را مرور و مدیریت کنید. باز کردن این نما آن‌ها را تغییر نمی‌دهد.',
@@ -6442,9 +7397,9 @@ No waiting approvals|هیچ درخواست اجازه‌ای منتظر نیست
     'برای اقدامات مشابه در همین گفت‌وگو اجازه را به خاطر بسپارید. این گزینه آزادی بیشتری از «فقط این بار» می‌دهد.',
     'این درخواست ابزار را رد کنید. ابزار مجاز نمی‌شود؛ کار انجام‌شده به عقب برنمی‌گردد.',
     'بررسی کنید رایانه تصمیم قبلی شما را دریافت کرده یا نه. تصمیم دوباره ارسال نمی‌شود.',
-    'خواندن امن خودکار باشد؛ ویرایش، فرمان و اقدامات خارجی اجازه بخواهند. برای اعمال، ذخیره کنید.',
-    'پیش از خواندن فایل و دیگر اقدامات ابزار اجازه بگیرد. محتاطانه‌تر است ولی وقفهٔ بیشتری دارد. برای اعمال، ذخیره کنید.',
-    'اجرا بتواند بدون پرسش فایل ویرایش و فرمان اجرا کند. فقط برای پروژهٔ مورد اعتماد؛ اقدامات خارجی همچنان اجازه می‌خواهند. برای اعمال، ذخیره کنید.',
+    'پیش‌تنظیم سراسری را ذخیره کنید تا خواندن امن خودکار باشد و پیش از ویرایش، فرمان و اقدام خارجی اجازه بخواهد. برای فعال شدن، موتور را دوباره راه‌اندازی کنید.',
+    'به پیش‌تنظیم سراسری اجازهٔ قبل از خواندن فایل را اضافه کنید. محتاطانه‌تر است ولی وقفهٔ بیشتری دارد. پس از ذخیره، موتور را دوباره راه‌اندازی کنید.',
+    'پرسش‌ها برای ویرایش و فرمان‌های حالت اجرا در همهٔ پروژه‌ها کاهش می‌یابد، نه تنها این پروژه. اقدامات دیگر و قواعد خاص هنوز ممکن است مجوز بخواهند. پس از ذخیره موتور را دوباره راه‌اندازی کنید.',
     'گفت‌وگوهای این پروژه را باز کنید و پوشهٔ آن را برای کار بعدی به کار ببرید.',
     'نام پروژه در نوار کناری را عوض کنید، نه نام پوشهٔ روی دیسک.',
     'پروژه را از نوار کناری بردارید. پوشه، فایل‌ها و گفت‌وگوهای موتور باقی می‌مانند.',
@@ -6522,6 +7477,8 @@ Unmute the microphone. Talk can then capture and automatically send new spoken t
 Stop microphone capture without stopping the AI task. Unsent recorded audio is discarded; audio already sent cannot be taken back.|ضبط میکروفون را بدون توقف کار هوش مصنوعی قطع کنید. صدای ارسال‌نشده کنار گذاشته می‌شود؛ صدای قبلاً ارسال‌شده قابل پس گرفتن نیست.
 Let future replies play aloud again. Old muted replies will not be replayed.|پخش صوتی پاسخ‌های بعدی را دوباره فعال کنید. پاسخ‌های قبلی که بی‌صدا بودند تکرار نمی‌شوند.
 Stop spoken playback and keep future replies text-only until you unmute. The microphone and AI task are separate.|پخش صدا را قطع کنید؛ تا وصل دوباره، پاسخ‌های بعدی فقط متن‌اند. میکروفون و کار هوش مصنوعی جدا هستند.
+Let new replies play aloud after your next send. Muted or older replies are never replayed.|پس از ارسال پیام بعدی، پخش صوتی پاسخ‌های تازه را فعال کنید. پاسخ‌های بی‌صدا یا قدیمی هرگز تکرار نمی‌شوند.
+Stop current speech immediately and keep new replies text-only until unmuted. You can hear typed replies as well as Talk. The microphone and agent task are independent.|پخش صوتی را فوراً متوقف کنید و پاسخ‌های تازه تا وصل دوباره فقط متن خواهند بود. هم پاسخ‌های متنی و هم مکالمه را می‌توانید بشنوید. میکروفون و کار دستیار مستقل‌اند.
 Close this panel without confirming its pending action. Changes already saved are not undone.|این پنل را بدون تأیید اقدام منتظر ببندید. تغییرهای قبلاً ذخیره‌شده برگردانده نمی‌شوند.
 Review app settings, model connections, voice, permissions and PC-only maintenance. Open a specific control to change it.|تنظیمات برنامه، اتصال مدل، صدا، اجازه‌ها و نگهداری مخصوص رایانه را بررسی کنید. برای تغییر، گزینهٔ مربوط را باز کنید.
 Set up one specialist’s name, task, model, system access and dependencies before running it.|پیش از اجرا، نام، وظیفه، مدل، دسترسی و وابستگی‌های یک عامل تخصصی را تنظیم کنید.
@@ -6640,6 +7597,7 @@ Stop Talk mode|پایان حالت مکالمه
 Start Talk — sends spoken turns and reads replies|شروع مکالمه؛ ارسال خودکار گفتار و خواندن پاسخ
 Voice options|گزینه‌های صدا
 Talk audio controls|کنترل صدای مکالمه
+Talk microphone control|کنترل میکروفون مکالمه
 Audio privacy controls|کنترل حریم خصوصی صدا
 Start voice dictation or recording|شروع دیکته یا ضبط صدا
 Dictate or record a voice message|نوشتن با گفتار یا ضبط پیام صوتی
@@ -6703,6 +7661,9 @@ Could not confirm your reply. Nothing was resent. Check status before trying aga
 Remember this approval for this session|این اجازه را برای همین گفت‌وگو به خاطر بسپار
 Review each action before choosing Allow once or Reject. Remembered approvals have a separately reviewed scope where supported.|پیش از اجازهٔ یک‌باره یا رد کردن، هر اقدام را بررسی کنید. محدودهٔ اجازه‌های به‌خاطرسپرده‌شده در نسخه‌های سازگار جداگانه نمایش داده می‌شود.
 Voice approval alerts|اعلان صوتی مجوز
+Return to chat|بازگشت به گفت‌وگو
+Return to chat (Escape)|بازگشت به گفت‌وگو (Escape)
+Announce pending approvals using your reply voice provider. Review cloud consent separately in Voice settings. No request details are spoken.|مجوزهای منتظر را با ارائه‌دهندهٔ صدای پاسخ اعلام کنید. رضایت ابری را جداگانه در تنظیمات صدا بررسی کنید. جزئیات درخواست خوانده نمی‌شود.
 Quietly announce that an approval is waiting, using a local device voice when available. No request details are spoken.|در صورت وجود صدای محلی دستگاه، منتظر بودن درخواست مجوز را اعلام می‌کند. جزئیات درخواست خوانده نمی‌شود.
 Requested action|اقدام درخواستی
 ↓ Latest|↓ آخرین پیام
@@ -6792,6 +7753,8 @@ Access expired. Reopen Seneschal from its PC launcher.|دسترسی منقضی �
 Sign in again|ورود دوباره
 Pair this browser|اتصال این مرورگر
 Workspace refreshed.|فضای کار تازه شد.
+Choose Talk to begin. The shortcut did not start your microphone.|برای شروع، گفت‌وگو را انتخاب کنید. میان‌بر میکروفون شما را روشن نکرد.
+No pending approval is visible here. Open the conversation with the waiting request.|در اینجا مجوزی در انتظار نیست. گفت‌وگوی دارای درخواست منتظر را باز کنید.
 Session renamed.|نام گفت‌وگو تغییر کرد.
 Conversation exported to Downloads.|خروجی گفت‌وگو در پوشهٔ دانلودها ذخیره شد.
 Session pinned to the top.|گفت‌وگو در بالا سنجاق شد.

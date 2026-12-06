@@ -3,7 +3,7 @@ const test = require('node:test'), assert = require('node:assert/strict'), fs = 
 const { allowedRoute } = require('../scripts/private-access-policy.cjs');
 const root = path.resolve(__dirname, '..'), read = name => fs.readFileSync(path.join(root, name), 'utf8');
 const code = read('app/ares.js');
-function fixture(saved = 'false', loading, layoutValue = null, dockVersion = 'top-v1') {
+function fixture(saved = 'false', loading, layoutValue = null, dockVersion = 'top-v1', withFloatingHome = false) {
   const elements = {}, events = {}, storage = {}, views = [];
   const element = id => elements[id] ||= { hidden: true, checked: false, style: {setProperty(){}}, appendChild(child){child.parentNode=this;}, clientWidth:390, children:[], classList:{toggle(){},contains(){return false;}}, textContent: '', attrs: {}, events: {}, setAttribute(name, value) { this.attrs[name] = value; }, addEventListener(name, callback) { this.events[name] = callback; }, replaceChildren() {}, focus() { this.focused = true; }, getBoundingClientRect() { return id === 'composerForm' ? { top: 580, right: 380 } : { bottom: 150 }; } };
   const document = { body:{append(){}}, createElement:()=>Object.assign(element('dragPreview'),{remove(){this.removed=true;}}), readyState: 'loading', hidden: false, getElementById: element, addEventListener(name, callback) { events[name] = callback; } };
@@ -11,8 +11,9 @@ function fixture(saved = 'false', loading, layoutValue = null, dockVersion = 'to
   const window = { innerWidth: 390, innerHeight: 844, matchMedia: () => reduced, addEventListener(name, callback) { events[name] = callback; } };
   const intersections = [];
   window.IntersectionObserver = class { constructor(callback) { intersections.push(callback); } observe() {} };
+  if(withFloatingHome)element('aresCompanion').parentNode=element('floatingHome');
   vm.runInNewContext(code, { window, document, localStorage: { getItem: key => key === 'seneschal-ares-layout' ? layoutValue : key === 'seneschal-ares-dock-layout' ? dockVersion : saved, setItem(key, value) { storage[key] = value; } }, Float32Array });
-  const loadScene = loading || (async () => ({ createAresView(host, callbacks) { const view = { states: [], disposed: false, setState(value) { this.states.push(value); }, setCamera(yaw, pitch) { this.camera = [yaw, pitch]; }, setPaused(value) { this.paused = value; }, setVisible(value) { this.visible = value; }, resize() {}, dispose() { this.disposed = true; } }; views.push(view); Promise.resolve().then(callbacks.ready); return view; } }));
+  const loadScene = loading || (async () => ({ createAresView(host, callbacks) { const view = { states: [], disposed: false, setState(value) { this.states.push(value); }, setSpeaking(value) { this.speaking=value; }, setMotionStyle(value) { this.motionStyle=value; }, setCamera(yaw, pitch) { this.camera = [yaw, pitch]; }, setPaused(value) { this.paused = value; }, setVisible(value) { this.visible = value; }, resize() {}, dispose() { this.disposed = true; } }; views.push(view); Promise.resolve().then(callbacks.ready); return view; } }));
   window.SeneschalAres.init({ loadScene });
   return { ares: window.SeneschalAres, elements, window, document, events, storage, views, reduced, intersections };
 }
@@ -34,6 +35,158 @@ test('scrolling the companion off screen stops rendering and returning restores 
   f.ares.setState('Speaking'); assert.equal(f.views[0].visible, false, 'state updates cannot restart an off-screen scene');
   f.intersections[0]([{ isIntersecting: true }]); assert.equal(f.views[0].visible, true);
   f.elements.aresMinimize.events.click(); f.intersections[0]([{ isIntersecting: true }]); assert.equal(f.views[0].visible, false, 'minimized does not resume graphics');
+});
+
+test('companion mirrors the selected native session, without leaking content or claiming success', async () => {
+  const f = fixture('true'); await settled();
+  const connection = f.document.getElementById('connectionPill'); let online = true;
+  connection.classList.contains = name => name === 'online' && online;
+  const updates = [];
+  f.window.CustomEvent = class { constructor(type, options) { this.type = type; this.detail = options.detail; } };
+  f.window.dispatchEvent = event => updates.push(event);
+  const select = id => f.events['seneschal-session-selected']({ detail:id });
+  const context = (id,status) => f.events['seneschal-progress-context']({ detail:{ sessionId:id,status } });
+  const event = (type,properties) => f.events['seneschal-activity']({ detail:{ type,properties } });
+  const check = (state,label) => { const result = f.ares.statusSnapshot(); assert.equal(result.state,state); assert.equal(result.label,label); assert.deepEqual(Object.keys(result).sort(),['label','state']); };
+  select('session-a'); context('session-a','idle'); check('idle','Idle');
+  event('session.status',{sessionID:'session-b',status:{type:'busy'}}); check('idle','Idle');
+  // An optimistic send can show work in progress, but cannot create an end-of-turn acknowledgement.
+  f.events['seneschal-progress-turn-start']({detail:'session-a'});check('working','Agent working');
+  context('session-a','idle');check('idle','Idle');
+  event('session.status',{sessionID:'session-a',status:{type:'busy'}});check('working','Agent working');
+  event('message.part.updated',{part:{sessionID:'session-a',id:'part-a',type:'tool',tool:'private-tool',state:{status:'running',input:'private-input'}}});check('using-tools','Using tools');
+  event('message.part.updated',{part:{sessionID:'session-a',id:'part-b',type:'tool',state:{status:'running'}}});
+  event('message.part.updated',{part:{sessionID:'session-a',id:'part-a',type:'tool',state:{status:'completed',output:'private-output'}}});check('using-tools','Using tools');
+  event('message.part.updated',{part:{sessionID:'session-a',id:'part-b',type:'tool',state:{status:'completed'}}});check('tool-finished','Tool finished');
+  f.ares.setState('Speaking');check('speaking','Speaking');
+  f.ares.setState('Idle');check('tool-finished','Tool finished');
+  event('session.status',{sessionID:'session-a',status:{type:'idle'}});check('turn-ended','Turn ended');
+  context('session-a','idle');check('turn-ended','Turn ended');
+  event('session.error',{sessionID:'session-a',error:{message:'private-failure'}});check('error','Agent reported an error');
+  context('session-a','idle');check('error','Agent reported an error');
+  event('session.status',{sessionID:'session-a',status:{type:'retry'}});check('retrying','Retrying');
+  online = false;check('reconnecting','Connection unavailable');
+  online = true;select('session-c');context('session-c','idle');check('idle','Idle');
+  assert.ok(updates.every(update => update.type === 'seneschal:companion-status' && Object.keys(update.detail).sort().join(',') === 'label,state'));
+  assert.doesNotMatch(JSON.stringify(updates), /session-[abc]|private-|part-[ab]/);
+});
+
+test('approval and real question requests take priority over activity; decorative pauses do not change status', async () => {
+  const f = fixture('true'); await settled();
+  f.document.getElementById('connectionPill').classList.contains = name => name === 'online';
+  f.events['seneschal-progress-context']({detail:{sessionId:'fixture-session',status:'busy'}});
+  assert.equal(f.ares.statusSnapshot().state,'working');
+  const permission = f.document.getElementById('permissionDock'), question = f.document.getElementById('questionDock');
+  question.hidden = false; question.querySelector = () => null;
+  assert.equal(f.ares.statusSnapshot().state,'working','an error-only question dock is not an active question');
+  question.querySelector = () => ({});
+  assert.equal(f.ares.statusSnapshot().state,'awaiting-answer');
+  permission.hidden = false;
+  assert.equal(f.ares.statusSnapshot().state,'awaiting-approval');
+  f.elements.aresMotion.events.click();
+  assert.equal(f.views[0].paused,true);
+  assert.equal(f.ares.statusSnapshot().state,'awaiting-approval');
+  f.ares.setState('Speaking'); assert.equal(f.ares.statusSnapshot().state,'awaiting-approval');
+  assert.equal(f.views[0].states.at(-1),'awaiting-approval','voice must not replace the approval body performance');
+  assert.equal(f.views[0].speaking,true,'mouth can keep speaking during an approval');
+  permission.hidden = true; question.hidden = true; f.ares.setState('Idle');
+  assert.equal(f.ares.statusSnapshot().state,'working');
+});
+
+test('known active tool families map to fixed distinct performances, including mixed or unknown work', async () => {
+  const f=fixture('true');await settled();f.document.getElementById('connectionPill').classList.contains=name=>name==='online';
+  f.events['seneschal-progress-context']({detail:{sessionId:'fixture-session',status:'busy'}});
+  const update=(id,tool,status='running')=>f.events['seneschal-activity']({detail:{type:'message.part.updated',properties:{part:{id,sessionID:'fixture-session',type:'tool',tool,state:{status,input:'private'}}}}});
+  for(const [tool,category] of [['read','reading'],['websearch','researching'],['edit','building'],['todowrite','planning'],['unknown-tool','using-tools']]){
+    update('part',tool);assert.equal(f.ares.statusSnapshot().state,category);
+    update('part',undefined);assert.equal(f.ares.statusSnapshot().state,category,'partial events preserve the previously known category');
+    update('part',tool,'completed');
+  }
+  update('a','read');update('b','edit');assert.equal(f.ares.statusSnapshot().state,'using-tools','mixed activities stay generic');
+  update('a','read','completed');assert.equal(f.ares.statusSnapshot().state,'building');
+  assert.doesNotMatch(JSON.stringify(f.ares.statusSnapshot()),/private|fixture-session|edit/);
+  const choice=f.elements.aresPerformanceStyle;choice.value='professional';choice.events.change();
+  assert.equal(f.ares.motionStyle(),'professional');assert.equal(f.views[0].motionStyle,'professional');
+  assert.equal(f.storage['seneschal-ares-motion-style.v1'],'professional');
+  choice.value='minimal';choice.events.change();assert.equal(f.ares.statusSnapshot().state,'building','visual style does not change agent state');
+});
+
+test('a pending decision retains the side lane when possible, and folds to a short accessible bar when history is short', async () => {
+  const f=fixture('true',undefined,JSON.stringify({floating:true,width:260,height:260,x:1,y:1}),'top-v1',true);await settled();
+  f.window.innerWidth=1365;f.window.innerHeight=900;
+  const permission=f.document.getElementById('permissionDock');
+  const classes=new Set();f.elements.aresCompanion.classList.toggle=(name,value)=>value?classes.add(name):classes.delete(name);f.elements.aresCompanion.classList.contains=name=>classes.has(name);
+  let historyBottom=540;
+  const history={getBoundingClientRect:()=>({top:150,bottom:historyBottom,height:historyBottom-150})};
+  f.document.querySelector=selector=>selector==='.conversation-history'?history:selector.includes('#permissionDock:not([hidden])')&&!permission.hidden?permission:null;
+  f.events.resize();const original=f.elements.aresCompanion.parentNode;
+  assert.notEqual(original,f.elements.aresCompactSlot,'wide viewport initially uses the saved floating position');
+  permission.hidden=false;f.events.resize();
+  assert.equal(f.elements.aresCompanion.hidden,false,'a pending decision must not hide the enabled companion');
+  assert.equal(f.elements.aresCompanion.parentNode,original,'wide history retains its real side lane');
+  assert.ok(parseFloat(f.elements.aresCompanion.style.top)+parseFloat(f.elements.aresCompanion.style.height)<historyBottom,'floating card ends before notices');
+  historyBottom=320;f.events.resize();
+  assert.equal(f.elements.aresCompanion.parentNode,f.elements.aresCompactSlot,'short history folds card without covering decision buttons');
+  assert.equal(classes.has('ares-compact-preview'),false,'pending decisions never consume a full preview row');
+  assert.equal(f.views[0].visible,false,'only the compact status is drawn in a short view');
+  historyBottom=540;
+  permission.hidden=true;f.events.resize();
+  assert.equal(f.elements.aresCompanion.parentNode,original,'original placement returns afterward');
+  assert.equal(f.storage['seneschal-ares-layout'],undefined,'temporary space decisions never overwrite the saved placement');
+});
+
+test('three pending approvals: saved minimization, shallow side lane, deliberate full screen, and new decisions', async () => {
+  const f=fixture('true',undefined,JSON.stringify({floating:true,minimized:true,width:420,height:300,x:1,y:1}),'top-v1',true);await settled();
+  f.window.innerWidth=1535;f.window.innerHeight=782;
+  const {aresCompanion:panel,aresMinimize:minimize,aresMaximize:maximize,aresStage:stage}=f.elements;
+  stage.showModal=function(){this.open=true;};stage.close=function(){this.open=false;};
+  const permission=f.document.getElementById('permissionDock'),badge=f.document.getElementById('compactPermissionBadge');
+  badge.hidden=false;badge.textContent='3';permission.hidden=false;
+  const classes=new Set();panel.classList.toggle=(name,value)=>value?classes.add(name):classes.delete(name);panel.classList.contains=name=>classes.has(name);
+  let historyBottom=356, competingSurface=false;
+  const history={getBoundingClientRect:()=>({top:150,bottom:historyBottom,height:historyBottom-150})};
+  f.document.querySelector=selector=>selector==='.conversation-history'?history:selector.includes('#permissionDock:not([hidden])')&&!permission.hidden?permission:selector.includes('dialog[open]')&&competingSurface?{}:null;
+  f.events.resize();assert.equal(minimize.attrs['aria-expanded'],'false');assert.equal(f.views[0].visible,false);
+  minimize.events.click();assert.equal(panel.hidden,false);assert.equal(classes.has('ares-short-lane'),true);assert.equal(classes.has('ares-compact'),false);assert.equal(f.views[0].visible,true);assert.equal(minimize.attrs['aria-expanded'],'true');assert.equal(stage.open,undefined);
+  assert.ok(parseFloat(panel.style.top)+parseFloat(panel.style.height)<historyBottom);
+  minimize.events.click();assert.equal(JSON.parse(f.storage['seneschal-ares-layout']).minimized,true);
+  f.intersections[0]([{isIntersecting:false}]);maximize.events.click();
+  assert.equal(panel.parentNode,stage);assert.equal(stage.open,true);assert.equal(panel.hidden,false);assert.equal(f.views[0].visible,true,'stage ignores stale compact/offscreen intersection');assert.equal(maximize.textContent,'Return to chat');assert.equal(maximize.attrs['aria-pressed'],'true');
+  f.intersections[0]([{isIntersecting:false}]);assert.equal(f.views[0].visible,true,'intentional full screen stays visible');
+  stage.events.cancel({preventDefault(){}});assert.equal(stage.open,false);assert.notEqual(panel.parentNode,stage);assert.equal(panel.hidden,false);assert.equal(maximize.attrs['aria-pressed'],'false');
+  historyBottom=300;f.events.resize();assert.equal(classes.has('ares-compact'),true);assert.equal(minimize.attrs['aria-expanded'],'false');
+  minimize.events.click();assert.equal(stage.open,true,'restore on an automatic compact header opens the real character');assert.equal(f.views[0].visible,true);
+  badge.textContent='4';f.events.resize();assert.equal(stage.open,false,'a newly pending request found by poll restores the chat');assert.equal(panel.hidden,false);assert.equal(maximize.attrs['aria-pressed'],'false');
+  maximize.events.click();assert.equal(stage.open,true);
+  f.events['seneschal-activity']({detail:{type:'permission.asked',properties:{sessionID:'some other session'}}});assert.equal(stage.open,false);assert.equal(panel.hidden,false,'a new live decision can never strand the panel in a closed dialog');
+  maximize.events.click();assert.equal(stage.open,true);competingSurface=true;f.events.resize();assert.equal(stage.open,false);assert.equal(maximize.attrs['aria-pressed'],'false');
+  competingSurface=false;f.events.resize();assert.equal(panel.hidden,false);assert.notEqual(panel.parentNode,stage);
+});
+
+test('narrow pending approval restores through full screen, then returns to the usable compact header', async () => {
+  const f=fixture('true',undefined,JSON.stringify({floating:true,minimized:false,width:300,height:260,x:1,y:1}),'top-v1',true);await settled();
+  const permission=f.document.getElementById('permissionDock'),{aresCompanion:panel,aresMinimize:minimize,aresMaximize:maximize,aresStage:stage}=f.elements;
+  permission.hidden=false;stage.showModal=function(){this.open=true;};stage.close=function(){this.open=false;};
+  f.events.resize();assert.equal(minimize.attrs['aria-expanded'],'false');assert.equal(panel.hidden,false);
+  minimize.events.click();assert.equal(stage.open,true);assert.equal(f.views[0].visible,true);
+  maximize.events.click();assert.equal(stage.open,false);assert.equal(panel.hidden,false);assert.equal(minimize.attrs['aria-expanded'],'false');
+  maximize.events.click();assert.equal(stage.open,true);f.document.hidden=true;f.events.visibilitychange();assert.equal(stage.open,false);
+  f.document.hidden=false;f.events.visibilitychange();assert.equal(panel.hidden,false);assert.equal(minimize.attrs['aria-expanded'],'false');
+});
+
+test('a decision shrinking the history preserves latest-follow but never forces a reader back to the bottom', async () => {
+  const f=fixture('true',undefined,JSON.stringify({floating:true,width:260,height:260,x:1,y:1}),'top-v1',true);await settled();
+  f.window.innerWidth=1365;f.window.innerHeight=900;
+  const scroll=f.elements.messageScroll;scroll.scrollHeight=2000;scroll.clientHeight=450;scroll.scrollTop=1550;
+  scroll.scrollTo=({top})=>{scroll.scrollTop=Math.min(scroll.scrollHeight-scroll.clientHeight,Math.max(0,top));};
+  let historyBottom=600; const history={getBoundingClientRect:()=>({top:150,bottom:historyBottom,height:historyBottom-150})};
+  f.document.querySelector=selector=>selector==='.conversation-history'?history:null;
+  f.events.resize();assert.equal(scroll.scrollTop,1550);scroll.events.scroll();
+  historyBottom=370;scroll.clientHeight=220;f.events.resize();
+  assert.equal(scroll.scrollTop,1780,'the last message remains followed after a pre-observer approval resize');
+  scroll.events.wheel();scroll.scrollTop=350;scroll.events.scroll();
+  historyBottom=510;scroll.clientHeight=360;f.events.resize();
+  assert.equal(scroll.scrollTop,350,'user-selected older transcript position is preserved');
 });
 
 test('right sidebar is ordered mascot, compact Pulse, settings with stable section identities', () => {
@@ -146,7 +299,7 @@ test('drag preview can target the entire sidebar while the real card stays besid
   const f = fixture('true', undefined, '{"floating":true,"width":260,"height":260,"x":0,"y":0}'); await settled();
   f.window.innerWidth=1400;
   const classes = new Set(['open']), inspector=f.elements.inspector;
-  f.elements.appShell.classList={contains:value=>value==='right-panel-collapsed'};
+  f.document.getElementById('appShell').classList={contains:value=>value==='right-panel-collapsed'};
   inspector.classList={contains:value=>classes.has(value),toggle(value,on){if(on)classes.add(value);else classes.delete(value);}};
   inspector.getBoundingClientRect=()=>({left:1000,right:1400,top:150,bottom:844});
   f.document.querySelector=selector=>selector==='.conversation-panel'?{getBoundingClientRect:()=>({left:0,right:1000})}:null;
@@ -177,7 +330,7 @@ test('camera touch, keyboard and reset change only orientation; cancellation res
 });
 
 test('mascot routes are exact, read-only and retain restrictive content security policy', () => {
-  for (const route of ['/workspace/ares.js', '/workspace/ares-scene.js', '/workspace/ares.css', '/workspace/assets/ares/ares.glb', '/workspace/assets/ares/three.module.js', '/workspace/assets/ares/GLTFLoader.js', '/workspace/assets/ares/BufferGeometryUtils.js']) {
+  for (const route of ['/workspace/ares.js', '/workspace/ares-scene.js', '/workspace/ares.css', '/workspace/assets/ares/ares.glb', '/workspace/assets/ares/ares-atelier.glb', '/workspace/assets/ares/three.module.js', '/workspace/assets/ares/GLTFLoader.js', '/workspace/assets/ares/BufferGeometryUtils.js']) {
     assert.equal(allowedRoute('GET', route), true); assert.equal(allowedRoute('POST', route), false);
   }
   for (const route of ['/workspace/assets/ares/other.js', '/workspace/assets/ares/ares.glb/extra', '/workspace/ares/config', '/workspace/assets/other.glb']) assert.equal(allowedRoute('GET', route), false);
@@ -198,12 +351,25 @@ test('branded Seneschal retains six clips, badge and mouth shapes without extern
   assert.ok(gltf.meshes.length < 65, 'web-only rigid-material batching limits draw calls');
   for (const clip of gltf.animations) assert.equal(clip.channels.filter(channel => channel.target.path === 'weights').length, 1);
   const scene = read('app/ares-scene.js'); assert.doesNotMatch(scene, /https?:\/\/|getUserMedia|new AudioContext/);
-  assert.match(scene, /powerPreference: 'low-power'/); assert.match(scene, /1000 \/ 30/); assert.match(scene, /renderer\.dispose\(\)/);
-  assert.match(scene, /Seneschal_\$\{key\}/);
+  assert.match(scene, /powerPreference:\s*'low-power'/); assert.match(scene, /1000\s*\/\s*30/); assert.match(scene, /renderer\.dispose\(\)/);
+  assert.match(scene, /'Seneschal_'\s*\+\s*key/);
   assert.match(scene, /clip\.tracks\.filter\(track => !track\.name\.endsWith\('\.morphTargetInfluences'\)\)/, 'body tracks cannot fight the live mouth controller');
   assert.match(scene, /cache: 'no-store'/);
   assert.match(scene, /parser\.textureLoader = new THREE\.TextureLoader\(parser\.options\.manager\)/, 'embedded badge uses img-src, not a blocked blob fetch');
   assert.match(scene, /textureFailed.*Embedded mascot artwork could not be decoded/, 'missing textures must not masquerade as a successful load');
+});
+
+test('Blender-authored atelier asset has four rigged props, action clips and embedded materials', () => {
+  const bytes=fs.readFileSync(path.join(root,'app/assets/ares/ares-atelier.glb'));
+  assert.equal(bytes.readUInt32LE(0),0x46546c67);assert.ok(bytes.length<12*1024*1024);
+  const gltf=JSON.parse(bytes.toString('utf8',20,20+bytes.readUInt32LE(12)));
+  for(const name of ['BOOK','KEYBOARD','BOARD','REVIEW'])assert.ok(gltf.nodes.some(node=>node.name==='ARES_PROP_'+name),name);
+  for(const name of ['Reading','Working','Planning','UsingTools','ToolReview','ApprovalWaiting','QuestionWaiting','TurnEnd','Concern','Searching'])assert.ok(gltf.animations.some(clip=>clip.name==='Seneschal_'+name),name);
+  assert.ok(gltf.animations.some(clip=>clip.name==='Seneschal_ApprovalEnter'),'real attention entry is authored');
+  assert.ok(gltf.meshes.some(mesh=>mesh.extras?.targetNames?.includes('viseme_AA')));
+  assert.ok(gltf.buffers.every(buffer=>!buffer.uri));assert.ok(gltf.images.every(image=>!image.uri&&Number.isInteger(image.bufferView)));
+  assert.ok(!(gltf.extensionsUsed||[]).includes('KHR_draco_mesh_compression'));
+  const scene=read('app/ares-scene.js');assert.match(scene,/ares-atelier\.glb/);assert.match(scene,/createScreenGraphics/);assert.match(scene,/capturePerformance/);assert.doesNotMatch(scene,/function performanceClips/);
 });
 
 test('speech mouth has smooth bounded targets, real silence and an explicit browser approximation', () => {

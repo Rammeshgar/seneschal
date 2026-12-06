@@ -6,13 +6,23 @@ $sourceFiles += @('scripts/activity-server.js', 'tests/activity-startup.test.js'
 $sourceFiles += @('scripts/backup-files.cjs', 'scripts/backup-worker.cjs', 'scripts/backup-manager.cjs', 'scripts/backup-opencode.ps1', 'tests/backups.test.js')
 $sourceFiles += @('scripts/nvidia-speech.cjs', 'app/nvidia-speech.js', 'app/styles.css', 'tests/nvidia-speech.test.js')
 $sourceFiles += @('app/ares.js', 'app/ares-scene.js', 'app/ares.css', 'app/assets/ares/ares.glb', 'app/assets/ares/three.module.js', 'app/assets/ares/GLTFLoader.js', 'app/assets/ares/BufferGeometryUtils.js', 'app/assets/ares/THREE-LICENSE.txt', 'tests/ares.test.js')
+$sourceFiles += @('app/assets/ares/ares-atelier.glb')
 $sourceFiles += @('app/wallpapers.js', 'app/wallpapers.css', 'app/wallpapers/legacy-worlds.js', 'app/wallpapers/citylight-world.js', 'app/wallpapers/afterlight-worlds.js', 'app/wallpapers/afterlight-engine.js', 'tests/wallpapers-host.test.js')
 $sourceFiles += @('tests/wallpapers-host-fixture.cjs', 'tests/original-motion-controls.test.js')
 $sourceFiles += @('app/pairing.js')
 $sourceFiles += @('app/workspace-controls.js','app/workspace-controls.css')
+$sourceFiles += @('scripts/desktop-companion.cjs','scripts/desktop-companion.ps1','scripts/desktop-companion-assets/manifest.json','tests/desktop-companion.test.js','tests/header-desktop-companion.test.js')
+$sourceFiles += @('tests/desktop-companion-shortcuts.test.js','tests/desktop-companion-shortcuts-ui.test.js')
+$sourceFiles += @('tests/desktop-companion-launcher.test.js')
+$sourceFiles += @('scripts/desktop-talk.cjs','scripts/desktop-companion-talk.cs','tests/desktop-talk-app.test.js','tests/desktop-talk.test.js')
+$sourceFiles += @('tests/desktop-companion-talk-native.test.js')
+$sourceFiles += @(@('idle','working','reading','researching','building','planning','using-tools','tool-finished','awaiting-approval','awaiting-answer','turn-ended','error','retrying','reconnecting','listening','speaking','preparing-voice','thinking','mic-muted') | ForEach-Object { "scripts/desktop-companion-assets/$_.png" })
 $sourceFiles += @('app/workspace-layout.js', 'app/workspace-layout.css', 'app/guide.js', 'app/appearance.js', 'app/extensions-schema.js', 'app/creator.js', 'app/creator.css', 'scripts/extensions-manager.cjs', 'tests/extensions.test.js')
 $sourceFiles += @('scripts/local-settings.cjs', 'scripts/opencode-location.cjs', 'scripts/project-desk-feed.cjs', 'scripts/project-desk-usage.cjs')
 $sourceFiles += @('app/approval-review.js','app/approval-review.css','app/memory.js','app/memory.css','scripts/memory-store.cjs','scripts/memory-integration.cjs','tests/approval-review.test.js','tests/memory-store.test.js','tests/memory-integration.test.js')
+$sourceFiles += @('tests/approval-policy-display.test.js')
+$sourceFiles += @('scripts/unattended-documents.cjs','app/unattended-documents.js','app/unattended-documents.css','tests/unattended-documents.test.js','tests/unattended-route.test.js','tests/unattended-ui.test.js')
+$sourceFiles += @('scripts/task-reference-scope.cjs','app/task-reference-scope.js','app/task-reference-scope.css','tests/task-reference-scope.test.js','tests/task-reference-route.test.js','tests/task-reference-ui.test.js')
 $sourceFiles += @('scripts/qualification-tests.zip')
 $image = 'node:22-bookworm-slim'
 $dockerPath = (Get-Command docker.exe -ErrorAction Stop).Source
@@ -88,7 +98,11 @@ try {
   }
   # Only these new files are mounted. No real data, project folder, credentials, or Docker socket.
   # PID 1 is a trusted image watchdog: its exit tears down the entire process namespace.
-  $arguments += @('--entrypoint=/usr/bin/timeout', $image, '--signal=KILL', '55s', 'env', '-i', 'PATH=/usr/local/bin:/usr/bin:/bin', 'HOME=/scratch', 'TMPDIR=/scratch', 'XDG_CACHE_HOME=/scratch', 'node', '--test', '--test-reporter=spec', '/code/tests/private-access.test.js', '/code/tests/moli.test.js', '/code/tests/questions.test.js', '/code/tests/activity-startup.test.js', '/code/tests/backups.test.js', '/code/tests/nvidia-speech.test.js', '/code/tests/ares.test.js', '/code/tests/wallpapers-host.test.js', '/code/tests/original-motion-controls.test.js', '/code/tests/extensions.test.js','/code/tests/approval-review.test.js','/code/tests/memory-store.test.js','/code/tests/memory-integration.test.js')
+  $arguments += @('--entrypoint=/usr/bin/timeout', $image, '--signal=KILL', '55s', 'env', '-i', 'PATH=/usr/local/bin:/usr/bin:/bin', 'HOME=/scratch', 'TMPDIR=/scratch', 'XDG_CACHE_HOME=/scratch', 'node', '--test', '--test-reporter=spec', '/code/tests/private-access.test.js', '/code/tests/moli.test.js', '/code/tests/questions.test.js', '/code/tests/activity-startup.test.js', '/code/tests/backups.test.js', '/code/tests/nvidia-speech.test.js', '/code/tests/ares.test.js', '/code/tests/wallpapers-host.test.js', '/code/tests/original-motion-controls.test.js', '/code/tests/extensions.test.js','/code/tests/approval-review.test.js','/code/tests/memory-store.test.js','/code/tests/memory-integration.test.js','/code/tests/desktop-companion.test.js','/code/tests/header-desktop-companion.test.js','/code/tests/approval-policy-display.test.js','/code/tests/unattended-documents.test.js','/code/tests/unattended-route.test.js','/code/tests/unattended-ui.test.js','/code/tests/task-reference-scope.test.js','/code/tests/task-reference-route.test.js','/code/tests/task-reference-ui.test.js')
+  $arguments += @('/code/tests/desktop-companion-shortcuts.test.js','/code/tests/desktop-companion-shortcuts-ui.test.js')
+  $arguments += @('/code/tests/desktop-companion-launcher.test.js')
+  $arguments += @('/code/tests/desktop-talk-app.test.js','/code/tests/desktop-talk.test.js')
+  $arguments += @('/code/tests/desktop-companion-talk-native.test.js')
   $created = & $dockerPath @arguments
   if ($LASTEXITCODE -ne 0 -or $created -notmatch '^[a-f0-9]{64}$') { throw 'Isolated fixture container could not be created.' }
   $containerId = $created.Trim()

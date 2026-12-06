@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.2.1-beta.30 — 2026-12-06
+
+- Clarify the scope and activation of saved Build approval presets and distinguish them from engine-reported project rules. Existing native approvals are not bypassed.
+- Clean up interrupted proxy streams when a browser refreshes or disconnects, without replaying requests.
+- Add a restorable compact chat header; keep the conversation title, status and Stop control visible.
+- Rebuild the 3D mascot's performance library in Blender: a working book with turning pages, interactive keyboard, planning board, review tablet, expressive attention hops and hand gestures. Its monitor face shows animated, local status graphics; choose Expressive, Professional or Minimal motion.
+- Read new typed replies aloud independently of microphone/Talk mode, with a default-on, persistent speaker toggle and device-local synthesis by default. Optional typed cloud narration requires separate consent.
+- Improve the explicit native Windows desktop companion: synchronized authored character motions, true always-on-top behavior above ordinary applications without taking keyboard focus, and honest stale-status feedback even when the main workspace is minimized.
+- Improve work-surface poses and gaze with Blender contact constraints and geometry checks; persistent performances rest briefly and repeat, including approval attention gestures while the request is pending.
+- Keep the chat transcript and latest response available beside the floating mascot during approval requests instead of reserving an empty vertical band.
+- Clarify saved versus engine-reported approval settings, selected working folder and role, and add a read-only recheck before leaving work running. No permission decisions are automated.
+- Make the typed-reply voice provider an independent, discoverable choice under Voice and Settings, including a configured NVIDIA option with explicit typed-only consent and no silent browser fallback.
+- Keep the mascot's actual expanded, compact and full-screen states consistent during pending approvals. Explicitly opening the character remains possible, and a return-to-chat control restores the approval layout.
+- Route optional spoken approval alerts through the selected reply voice provider, with separate consent for NVIDIA's fixed generic announcement. Report the actual speech route and never substitute Browser speech for NVIDIA.
+- Keep the explicitly enabled desktop mascot preference across Seneschal restarts, while respecting the native Close and Desktop off controls. Hide the independent companion while the workspace has focus and return it without activation when the user switches away; clarify its actual visibility and remove the internal Ares branding from the native header.
+- Add PC-local Unattended document tasks: explicitly select ordinary text documents, a connected model and a new result name, consent to the bounded job, and let the PC complete it without keeping the browser open. Revoke active authorization immediately; the separate document session has tools disabled and never grants native Build permissions or changes source files.
+- Add Preapproved task reads for an ordinary Build conversation. Explicitly authorize selected text-file copies for the exact conversation and model, with a time limit and immediate revocation. The next matching typed Build request receives those copies once; no native permission reply, tool grant or broad filesystem access is added.
+- Make the native desktop companion movable from its non-interactive surface, including the character itself, and resizable from all four edges and corners. Keep its controls clickable, animation proportionate, and its passive always-on-top behavior unchanged.
+- Correct a native WPF mouse-activation handler that could close the companion on the first click. Add desktop navigation shortcuts for Talk and approval review in the authenticated workspace; microphone activation and individual approval decisions remain explicit actions in that workspace.
+- Make desktop Talk, Open Seneschal and Review approvals handoffs report a matching host result or a retryable failure, refresh visibility at the click, and request a visible browser window instead of silently resetting the opening message.
+- Correct the Windows-native navigation file-identity check when path metadata omits the volume identifier. Add a Windows integration fixture that exercises the actual WPF shortcut, host consumption and matching acknowledgement with an inert launcher.
+- Replace the desktop mascot's Talk navigation shortcut with an explicit one-turn native microphone and spoken-reply workflow. Keep the existing selected conversation and ordinary send/approval path; no browser is opened, recording is bounded and cancellable, and cloud voice uses only its existing explicit consent.
+- Verify completed unattended document results correctly on Windows when pathname metadata lacks its volume serial, without accepting a different file or weakening content verification.
+
 ## 0.2.1-beta.29 — 2026-11-29
 
 - Combine creating and managing custom features under one Creator entry, and add a Personal Memory shortcut with the current memory status to Home.

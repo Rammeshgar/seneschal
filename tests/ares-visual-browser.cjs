@@ -12,6 +12,26 @@ const parse=GLTFLoader.prototype.parseAsync;
 GLTFLoader.prototype.parseAsync=async function(...args){const value=await parse.apply(this,args);window.asset=value;return value;};
 window.level=0;window.violations=[];document.addEventListener('securitypolicyviolation',event=>violations.push(event.violatedDirective));
 window.view=createAresView(document.getElementById('host'),{level:()=>window.level,ready(){window.ready=true;},error(){window.failed=true;}});
+window.poseMetrics=()=>{
+ const model=asset.scene;model.updateMatrixWorld(true);
+ const joint=name=>model.getObjectByName(THREE.PropertyBinding.sanitizeNodeName('WEB | CTRL | '+name));
+ const point=name=>joint(name).getWorldPosition(new THREE.Vector3()).toArray();
+ const head=joint('Head gimbal').quaternion.toArray();
+ const props=['BOOK','KEYBOARD','BOARD','REVIEW'].filter(name=>model.getObjectByName('ARES_PROP_'+name)?.visible);
+ let faceGraphics=0;model.traverse(object=>{if(object.name==='ARES_SCREEN_GRAPHICS'&&object.visible)faceGraphics++;});
+ const faceHead=joint('Head gimbal'),glass=model.getObjectByName(THREE.PropertyBinding.sanitizeNodeName('WEB | 03 | Convex smoked face glass'));
+ const hits=[[0,1.1],[.9,1.5],[.8,.52],[-.8,.52]].map(([x,y])=>{if(!glass)return -1;const a=faceHead.localToWorld(new THREE.Vector3(x,y,3)),b=faceHead.localToWorld(new THREE.Vector3(x,y,-1));return new THREE.Raycaster(a,b.sub(a).normalize()).intersectObject(glass,true).length;});
+ const {camera}=window.__visualView;let extent=0;
+ model.traverse(object=>{
+   if(!object.isMesh)return;for(let parent=object;parent;parent=parent.parent)if(!parent.visible)return;
+   if(object.name==='ARES_SCREEN_GRAPHICS')return;if(!object.geometry.boundingBox)object.geometry.computeBoundingBox();
+   const b=object.geometry.boundingBox;
+   for(const x of [b.min.x,b.max.x])for(const y of [b.min.y,b.max.y])for(const z of [b.min.z,b.max.z]){
+     const p=object.localToWorld(new THREE.Vector3(x,y,z)).project(camera);extent=Math.max(extent,Math.abs(p.x),Math.abs(p.y));
+   }
+ });
+ return {left:point('Wrist.L'),right:point('Wrist.R'),leftShoulder:point('Shoulder.L'),rightShoulder:point('Shoulder.R'),head,props,faceGraphics,extent,rootY:point('Hover and root')[1],hits,glass:glass?.type};
+};
 window.metrics=()=>{
  view.setCamera(0,0);
  const {renderer,camera}=window.__visualView,model=asset.scene;model.updateMatrixWorld(true);
@@ -52,13 +72,13 @@ window.metrics=()=>{
     if(u.pathname==='/test.css')return route.fulfill({contentType:'text/css',body:'body{margin:0;background:#0e1720}#host{width:'+width+'px;height:'+height+'px}canvas{display:block;width:100%;height:100%}'});
     if(u.pathname==='/visual-test.js')return route.fulfill({contentType:'application/javascript',body:moduleCode});
     const name=u.pathname.replace(/^\/workspace\//,'');
-    if(!['ares-scene.js','assets/ares/ares.glb','assets/ares/three.module.js','assets/ares/GLTFLoader.js','assets/ares/BufferGeometryUtils.js'].includes(name))return route.abort();
+    if(!['ares-scene.js','assets/ares/ares-atelier.glb','assets/ares/three.module.js','assets/ares/GLTFLoader.js','assets/ares/BufferGeometryUtils.js'].includes(name))return route.abort();
     let body=fs.readFileSync(path.join(root,'app',name));
     if(label==='broken-badge'&&name.endsWith('.glb')){
       body=Buffer.from(body);const jsonLength=body.readUInt32LE(12),gltf=JSON.parse(body.toString('utf8',20,20+jsonLength));
       const image=gltf.bufferViews[gltf.images[0].bufferView];body[20+jsonLength+8+(image.byteOffset||0)]=0;
     }
-    if(name==='ares-scene.js')body=body.toString().replace('let yaw = 0, pitch = 0, distance = 4;', 'window.__visualView = {renderer, scene, camera}; let yaw = 0, pitch = 0, distance = 4;');
+    if(name==='ares-scene.js')body=body.toString().replace('let yaw = 0, pitch = 0, distance = 4;', 'window.__visualView = {renderer, scene, camera}; let yaw = 0, pitch = 0, distance = 4;').replace('  function mouth(delta) {','  window.seekPose=(seconds,phase="loop")=>capturePerformance(state,seconds,phase);window.motionTiming=()=>({current,desiredLoop,nextCycleAt,elapsed});\n  function mouth(delta) {');
     return route.fulfill({contentType:name.endsWith('.glb')?'model/gltf-binary':'application/javascript',body});
    });
    await page.goto('https://visual.invalid/');await page.waitForFunction(()=>window.ready||window.failed,{timeout:30000});
@@ -68,6 +88,56 @@ window.metrics=()=>{
     results.push({label,visibleFailure:true,falseReady:false,securityViolations:0});await page.evaluate(()=>view.dispose());await page.close();continue;
    }
    assert.equal(await page.evaluate(()=>window.failed),undefined,'asset must fully load');
+   if(label==='desktop-full'||label==='phone-card'){
+    const poses=[];
+    for(const [state,clip,prop] of [['reading','Reading','BOOK'],['researching','Researching','BOOK'],['building','Building','KEYBOARD'],['planning','Planning','BOARD'],['working','Working','KEYBOARD'],['using-tools','UsingTools','KEYBOARD'],['awaiting-approval','ApprovalWaiting'],['awaiting-answer','QuestionWaiting'],['tool-finished','ToolReview','REVIEW'],['error','Concern'],['turn-ended','TurnEnd'],['reconnecting','Searching'],['idle','Idle']]){
+      await page.evaluate(value=>{view.setPaused(true);view.setState(value);},state);
+      assert.equal(await page.locator('#host').getAttribute('data-animation-clip'),'Seneschal_'+clip,`truthful status ${state} selects a distinct articulated ${clip} gesture`);
+      const duration=(await page.evaluate(()=>seekPose(0))).loopDuration,samples=[];
+      for (const fraction of [.18,.43,.72,.92]){
+        await page.evaluate(t=>seekPose(t),duration*fraction);
+        const pose=await page.evaluate(()=>poseMetrics());samples.push(pose);
+        assert.deepEqual(pose.props,prop?[prop]:[],state+' uses only its own physical prop');
+        assert.ok(pose.extent<1.04,state+' remains inside the camera frame: '+pose.extent);
+        if(['reading','planning','building','awaiting-approval','awaiting-answer','error'].includes(state))assert.ok(pose.faceGraphics>0,state+' has real monitor graphics '+JSON.stringify({hits:pose.hits,glass:pose.glass}));
+        if(fraction===.18||fraction===.72) await page.locator('#host').screenshot({path:path.join(output,`${label}-status-${state}-${fraction}.png`)});
+      }
+      if(state==='awaiting-approval') assert(samples.every(p=>p.left[1]>p.leftShoulder[1]+.025||p.right[1]>p.rightShoulder[1]+.025),'raised hand must remain above shoulder throughout the waiting loop');
+      poses.push({state,samples});
+    }
+    const byState=state=>poses.find(p=>p.state===state).samples[0],distance=(a,b)=>Math.hypot(...a.map((v,i)=>v-b[i]));
+    for (const [a,b] of [['awaiting-approval','awaiting-answer'],['reading','building'],['planning','building'],['tool-finished','working']]){
+      assert(distance(byState(a).left,byState(b).left)+distance(byState(a).right,byState(b).right)>.15,`${a} and ${b} must create visibly different hand positions`);
+    }
+    assert(distance(byState('error').head,byState('idle').head)>.10,'error lowers the head rather than remaining idle');
+    // The entry is a real one-shot hover-hop, then a sustained waiting action.
+    await page.evaluate(()=>{view.setState('awaiting-approval');view.setPaused(true);});
+    const approvalInfo=await page.evaluate(()=>seekPose(0,'entry'));assert.ok(approvalInfo.introDuration>0);
+    const start=await page.evaluate(()=>poseMetrics());
+    const hops=[];for(const fraction of [.2,.4,.6,.8]){await page.evaluate(t=>seekPose(t,'entry'),approvalInfo.introDuration*fraction);hops.push(await page.evaluate(()=>poseMetrics()));}
+    assert.ok(Math.max(...hops.map(p=>p.rootY))-start.rootY>.035,'approval actually rises on the hover base');
+    await page.locator('#host').screenshot({path:path.join(output,label+'-approval-hop.png')});
+    await page.evaluate(()=>{view.setPaused(true);view.setState('awaiting-approval');});
+    const held=await page.evaluate(()=>poseMetrics());
+    await page.waitForTimeout(600);
+    assert.deepEqual(await page.evaluate(()=>poseMetrics()),held,'a stationary paused waiting state must keep its gesture');
+    await page.evaluate(()=>view.setPaused(false));
+    if(label==='desktop-full'){
+      // Start a real timed performance, then require a fresh attention hop
+      // after the full waiting action and its short authored rest beat.
+      await page.evaluate(()=>{view.setState('idle');view.setState('awaiting-approval');});
+      assert.equal(await page.locator('#host').getAttribute('data-animation-clip'),'Seneschal_ApprovalEnter');
+      await page.waitForFunction(()=>motionTiming().current==='ApprovalWaiting',null,{timeout:15000});
+      const waiting=await page.evaluate(()=>poseMetrics());assert(waiting.left[1]>waiting.leftShoulder[1]+.025||waiting.right[1]>waiting.rightShoulder[1]+.025);
+      await page.waitForFunction(()=>Number.isFinite(motionTiming().nextCycleAt),null,{timeout:25000});
+      const hold=await page.evaluate(()=>motionTiming());
+      assert.ok(hold.nextCycleAt-hold.elapsed>.5&&hold.nextCycleAt-hold.elapsed<=1.05,'waiting performance has an intentional near-one-second rest');
+      await page.waitForFunction(()=>motionTiming().current==='ApprovalEnter',null,{timeout:12000});
+      await page.evaluate(()=>view.setState('building'));
+      assert.equal(await page.locator('#host').getAttribute('data-animation-clip'),'Seneschal_Building','new work cancels approval replay');
+    }
+    results.push({label,poses:poses.map(p=>({state:p.state,...p.samples[0]})),persistentWaiting:true});
+   }
    const cases=[];
    for(const [mode,level]of[['silence',0],['quiet',.048],['normal',.30],['browser',-1]]){
     await page.evaluate(value=>{window.level=value;view.setState('Speaking');},level);

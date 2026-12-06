@@ -21,6 +21,8 @@
     <link rel="stylesheet" href="/workspace/workspace-controls.css">
     <link rel="stylesheet" href="/workspace/approval-review.css">
     <link rel="stylesheet" href="/workspace/memory.css">
+    <link rel="stylesheet" href="/workspace/unattended-documents.css">
+    <link rel="stylesheet" href="/workspace/task-reference-scope.css">
 </head>
   <body>
     <div class="ambient ambient-one" aria-hidden="true"></div>
@@ -145,14 +147,17 @@
             <div><span class="eyebrow" id="projectEyebrow">PROJECT</span><h1 id="sessionTitle">New session</h1></div>
             <div class="session-actions">
               <span class="status-chip" id="sessionStatus"><i></i><span>Idle</span></span>
+              <div class="session-action-details" id="sessionHeaderDetails">
               <button class="icon-button" id="renameSessionButton" aria-label="Rename session" title="Rename session"><svg viewBox="0 0 24 24"><path d="m4 16-.7 4 4-.7L18.6 8 16 5.4 4 16Z"/><path d="m14.5 7 2.6 2.6"/></svg></button>
               <button class="icon-button" id="moveSessionButton" aria-label="Move session to another project" title="Move session to another project"><svg viewBox="0 0 24 24"><path d="M3 7V4h6l2 3h10v13H3zM8 13h9m-3-3 3 3-3 3"/></svg></button>
               <button class="icon-button" id="exportSessionButton" title="Export conversation" aria-label="Export conversation"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5"/><path d="M5 19h14"/></svg></button>
               <button class="icon-button" id="sendSessionToBoardButton" title="Send this session to Agent Board" aria-label="Send current session to Agent Board"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="7" height="6" rx="1"/><rect x="14" y="4" width="7" height="6" rx="1"/><rect x="8.5" y="15" width="7" height="6" rx="1"/><path d="M6.5 10v2.5H12V15m5.5-5v2.5H12"/></svg></button>
               <button class="icon-button" id="openSessionVsCodeButton" title="Open project in VS Code" aria-label="Open current project in Visual Studio Code"><svg viewBox="0 0 24 24"><path d="m17 3 4 2v14l-4 2-9-7-4 3-2-1V8l2-1 4 3 9-7Z"/><path d="m8 10 9-5v14l-9-5Z"/></svg></button>
               <button class="session-archive-toggle" id="archivedMessagesButton" type="button" title="Show archived messages" aria-label="Show archived messages" aria-pressed="false" hidden><svg viewBox="0 0 24 24"><path d="M4 7h16v13H4zM3 4h18v4H3zM9 12h6"/></svg><span id="archivedMessagesCount">0</span></button>
-              <button class="icon-button" id="abortButton" title="Stop generation" disabled><svg viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="1"/></svg></button>
               <button class="icon-button danger-button" id="deleteSessionButton" title="Delete conversation" aria-label="Delete conversation"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13M10 11v5M14 11v5"/></svg></button>
+              </div>
+              <button class="icon-button" id="abortButton" title="Stop generation" disabled><svg viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="1"/></svg></button>
+              <button class="icon-button session-header-toggle" id="sessionHeaderToggle" type="button" aria-label="Minimize chat header" title="Minimize chat header; keep the conversation title, status and Stop control visible." aria-expanded="true" aria-controls="sessionHeaderDetails" data-no-i18n><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 14 6-6 6 6"/></svg></button>
             </div>
           </div>
 
@@ -200,6 +205,16 @@
           <div class="creator-surface-slot creator-composer-slot" id="creatorComposerSlot"></div>
           <form class="composer" id="composerForm">
             <div class="composer-topline"><span id="composerProject">No project selected</span><span class="composer-top-actions"><button type="button" id="workspaceQuickButton" class="workspace-quick-trigger" popovertarget="workspaceQuickPanel" aria-expanded="false" aria-controls="workspaceQuickPanel" title="Workspace: Creator, Personal Memory, access levels and guides"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg><span>Workspace</span></button><span id="modelCapability" hidden>Text + tools</span><button type="button" id="composerMinimizeButton" aria-label="Minimize message input" hidden>Minimize</button><button type="button" id="composerSizeButton" aria-label="Maximize message input" title="Expand prompt">↗</button></span></div>
+            <div class="task-reference-strip" id="taskReferenceStrip" data-no-i18n hidden>
+              <button type="button" class="task-reference-strip-open" data-task-reference-open aria-haspopup="dialog" aria-controls="taskReferenceDialog"><span aria-hidden="true">◇</span><span data-tr-label="title">Preapproved task reads</span></button>
+              <span id="taskReferenceStripStatus" role="status" aria-live="polite" aria-atomic="true">Reference scope active</span>
+              <button type="button" class="task-reference-revoke" data-task-reference-revoke data-tr-label="revoke">Revoke now</button>
+            </div>
+            <div class="unattended-strip" id="unattendedDocumentStrip" data-no-i18n hidden>
+              <button type="button" class="unattended-strip-open" data-unattended-open aria-haspopup="dialog" aria-controls="unattendedDocumentDialog"><span aria-hidden="true">◷</span><span data-ud-label="documents">Unattended docs</span></button>
+              <span id="unattendedStripStatus" role="status" aria-live="polite" aria-atomic="true">Document task active</span>
+              <button type="button" class="unattended-revoke" id="unattendedStripRevoke" data-unattended-revoke data-ud-label="revoke">Revoke now</button>
+            </div>
             <div class="composer-body" id="composerBody">
             <p class="connection-recovery-status" id="connectionRecoveryStatus" role="status" aria-live="polite" aria-atomic="true" hidden></p>
             <textarea id="promptInput" rows="1" placeholder="Describe the desired state, ask a question, or use / for commands…" aria-label="Message Seneschal" aria-describedby="promptDeliveryStatus"></textarea>
@@ -229,17 +244,36 @@
                   <button class="voice-button" id="voiceButton" data-active="none" type="button" aria-pressed="false" aria-label="Start Talk mode" title="Start Talk — sends spoken turns and reads replies"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3M8.5 21h7"/></svg><span class="voice-label">Voice</span></button>
                   <button class="voice-menu-button" id="voiceMenuButton" type="button" popovertarget="voiceOptionsPanel" aria-controls="voiceOptionsPanel" aria-expanded="false" aria-label="Voice options" title="Voice options"><svg class="voice-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></button>
                 </span>
-                <span class="voice-live-controls" role="group" aria-label="Talk audio controls" hidden>
+                <span class="voice-live-controls" role="group" aria-label="Talk microphone control" hidden>
                   <button class="voice-mute-button" type="button" data-voice-mute="mic" aria-label="Mute microphone" aria-pressed="false" title="Mute microphone"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3M8.5 21h7"/><path class="mute-slash" d="m3 3 18 18"/></svg></button>
-                  <button class="voice-mute-button" type="button" data-voice-mute="speaker" aria-label="Mute speaker" aria-pressed="false" title="Mute speaker"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 4 6 8H3v8h3l5 4V4Zm4 4a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/><path class="mute-slash" d="m3 3 18 18"/></svg></button>
                 </span>
+                <button class="voice-mute-button composer-speaker-button" id="composerSpeakerButton" type="button" data-voice-mute="speaker" aria-label="Mute speaker" aria-pressed="false" aria-describedby="voiceReplyHelp" title="Speaker on — reads new typed replies"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 4 6 8H3v8h3l5 4V4Zm4 4a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/><path class="mute-slash" d="m3 3 18 18"/></svg><span class="speaker-state-dot" aria-hidden="true"></span></button>
                 <div class="voice-options-panel" id="voiceOptionsPanel" popover="auto" role="region" aria-labelledby="voiceOptionsTitle">
                   <h2 id="voiceOptionsTitle">Voice</h2>
-                  <label class="nvidia-voice-service" for="voiceServiceSelect">Voice service<select id="voiceServiceSelect" aria-describedby="voiceServiceHelp"><option value="browser">Browser voice</option><option value="nvidia">NVIDIA cloud · developer trial</option></select></label>
-                  <p id="voiceServiceHelp">The chat model and its billing stay unchanged. NVIDIA Talk uses English, up to 20 seconds per turn. Long spoken replies are shortened; full text stays in chat.</p>
-                  <p id="voiceFeedback" role="status" aria-live="polite">Browser voice is separate from NVIDIA speech. Choose your voice service above.</p>
                   <div class="voice-audio-settings" role="group" aria-label="Audio privacy controls"><button class="voice-mute-button" type="button" data-voice-mute="mic" aria-label="Mute microphone" aria-pressed="false"><span data-mute-label>Mute mic</span></button><button class="voice-mute-button" type="button" data-voice-mute="speaker" aria-label="Mute speaker" aria-pressed="false"><span data-mute-label>Mute speaker</span></button></div>
                   <p id="voiceMuteStatus" role="status" aria-live="polite">Mic on · Speaker on</p>
+                  <section class="voice-reply-provider" aria-labelledby="voiceReplyProviderTitle">
+                    <h3 id="voiceReplyProviderTitle">Spoken typed replies</h3>
+                    <label class="nvidia-voice-service" for="typedVoiceProviderSelect">Reply voice provider<select id="typedVoiceProviderSelect" aria-describedby="voiceReplyHelp voiceReplyStatus"><option value="local">Browser · device-local voice</option><option value="nvidia">NVIDIA cloud · developer trial</option></select></label>
+                    <p id="voiceReplyHelp">Choose the voice for typed replies and optional approval alerts. Talk and the microphone have a separate service below. Older replies and other conversations are never read automatically.</p>
+                    <div id="typedNvidiaVoiceNotice" hidden>
+                      <p id="typedNvidiaSpeechHelp">NVIDIA receives the text of new typed replies (up to 1,000 characters, English speech trial), not microphone audio. Trial inputs and outputs may be logged; avoid sensitive content. No paid fallback is used.</p>
+                      <label class="nvidia-voice-consent"><input type="checkbox" id="typedNvidiaSpeechConsent" aria-describedby="typedNvidiaSpeechHelp" />I agree to send new typed replies to NVIDIA for speech.</label>
+                      <button type="button" class="secondary-button" id="checkTypedNvidiaVoice">Recheck voice setup</button>
+                      <p id="typedNvidiaVoiceStatus" role="status" aria-live="polite">Checking NVIDIA voice setup…</p>
+                    </div>
+                    <p id="voiceReplyStatus" class="voice-reply-status" role="status" aria-live="polite">Speaker on. New typed replies will be read aloud.</p>
+                    <label class="nvidia-voice-consent"><input type="checkbox" id="voiceApprovalAlerts" aria-describedby="voiceApprovalAlertsHelp approvalVoiceRouteStatus" />Voice approval alerts</label>
+                    <p id="voiceApprovalAlertsHelp">New approval requests can trigger a brief spoken reminder. No request details are spoken. Alerts follow the reply voice provider; the speaker switch controls both.</p>
+                    <div id="approvalNvidiaVoiceNotice" hidden>
+                      <p id="approvalNvidiaSpeechHelp">With NVIDIA alerts enabled, a fixed English reminder is sent to NVIDIA. The service may log this request. No chat, files, approval details or microphone audio are sent for these alerts.</p>
+                      <label class="nvidia-voice-consent"><input type="checkbox" id="approvalNvidiaSpeechConsent" aria-describedby="approvalNvidiaSpeechHelp" />I separately agree to NVIDIA cloud speech for generic approval alerts.</label>
+                    </div>
+                    <p id="approvalVoiceRouteStatus" class="voice-reply-status" role="status" aria-live="polite">Voice approval alerts are off.</p>
+                  </section>
+                  <label class="nvidia-voice-service" for="voiceServiceSelect">Talk / microphone service<select id="voiceServiceSelect" aria-describedby="voiceServiceHelp"><option value="browser">Browser voice</option><option value="nvidia">NVIDIA cloud · developer trial</option></select></label>
+                  <p id="voiceServiceHelp">The chat model and its billing stay unchanged. NVIDIA Talk uses English, up to 20 seconds per turn. Long spoken replies are shortened; full text stays in chat.</p>
+                  <p id="voiceFeedback" role="status" aria-live="polite">Choose the voice service for Talk and microphone recording.</p>
                   <div id="nvidiaVoiceNotice" hidden>
                     <p id="nvidiaVoiceDisclosure">NVIDIA receives microphone audio and reply text for speech. Trial inputs and outputs may be logged; avoid sensitive content. Free access has limits and is not guaranteed unlimited. No paid fallback is used.</p>
                     <label class="nvidia-voice-consent"><input type="checkbox" id="nvidiaVoiceConsent" aria-describedby="nvidiaVoiceDisclosure" />I agree to send audio and reply text to NVIDIA for this developer trial.</label>
@@ -295,6 +329,14 @@
           <section class="inspector-block" id="inspectorPermissionsSection" data-inspector-section="permissions">
             <div class="block-title"><span>Permissions</span><button type="button" class="inline-settings-button" id="openApprovalButton">Manage</button></div>
             <div class="policy-list" id="policyList"><div class="skeleton-line"></div><div class="skeleton-line short"></div></div>
+            <div class="task-reference-rail" data-no-i18n>
+              <button type="button" class="task-reference-entry" data-task-reference-open aria-haspopup="dialog" aria-controls="taskReferenceDialog"><span data-tr-label="title">Preapproved task reads</span><span aria-hidden="true">↗</span></button>
+              <small id="taskReferenceRailStatus" role="status" aria-live="polite">No preapproved references.</small>
+            </div>
+            <div class="unattended-rail" data-no-i18n>
+              <button type="button" class="unattended-entry" data-unattended-open aria-haspopup="dialog" aria-controls="unattendedDocumentDialog"><span data-ud-label="documents">Unattended docs</span><span aria-hidden="true">↗</span></button>
+              <small id="unattendedRailStatus" role="status" aria-live="polite">No automatic tool approvals</small>
+            </div>
           </section>
 
           <section class="inspector-block" id="inspectorToolsSection" data-inspector-section="tools">
@@ -416,7 +458,9 @@
           <button class="setting-card interactive-setting" type="button" id="settingsDeepSeekButton"><span>DeepSeek V4</span><strong id="settingsDeepSeek">Ready for key</strong><small>Connect or manage the provider key</small></button>
           <button class="setting-card interactive-setting" type="button" id="settingsBudgetButton"><span>Paid API target</span><strong id="settingsBudget">$10 / month</strong><small>Review providers and set provider-side limits</small></button>
           <button class="setting-card interactive-setting" type="button" id="settingsVoiceButton"><span>Conversation voice</span><strong id="settingsVoice">Turn-by-turn · Ready</strong><small>Start or stop spoken conversation mode</small></button>
-          <button class="setting-card interactive-setting" type="button" id="settingsApprovalButton"><span>Approval policy</span><strong>Ask before action</strong><small>Review Plan and Build permissions</small></button>
+          <button class="setting-card interactive-setting" type="button" id="settingsSpeakerButton" data-voice-mute="speaker" aria-pressed="false" aria-label="Mute speaker"><span>Spoken replies</span><strong id="settingsSpeakerStatus">On · New typed replies</strong><small>Read new chat responses without using the microphone</small></button>
+          <button class="setting-card interactive-setting" type="button" id="settingsReplyVoiceButton" aria-controls="voiceOptionsPanel"><span>Reply voice provider</span><strong id="settingsReplyVoiceStatus">Browser · device-local voice</strong><small>Choose the mascot's narration voice and review cloud consent</small></button>
+          <button class="setting-card interactive-setting" type="button" id="settingsApprovalButton"><span>Approval policy</span><strong>Global presets</strong><small>Review Plan and Build permissions</small></button>
           <button class="setting-card interactive-setting" type="button" id="settingsBackupsButton" aria-describedby="backupStatus"><span>Private backups · PC only</span><strong>Verified history snapshots</strong><small>Weekly when Seneschal launches, or back up now. Private content—not a shareable export.</small></button>
           <button class="setting-card interactive-setting" type="button" id="settingsCommandsButton"><span>Commands</span><strong id="settingsCommands">Loading…</strong><small>Browse OpenCode commands, skills, and session references</small></button>
           <button class="setting-card interactive-setting archive-setting" type="button" id="settingsArchivesButton"><span>Archived sessions</span><strong id="settingsArchives">0 archived</strong><small>Review and restore conversations hidden from the sidebar</small></button>
@@ -504,21 +548,153 @@
       </form>
     </dialog>
 
-    <dialog class="modal approval-modal" id="approvalDialog">
+    <dialog class="modal approval-modal" id="approvalDialog" aria-labelledby="approvalPolicyHeading">
       <form id="approvalPolicyForm">
         <div class="modal-kicker">PERMISSION CONTROL</div>
-        <h2>Ask for approval</h2>
-        <p>Choose how much freedom Build mode receives. Plan mode always remains read-only.</p>
+        <h2 id="approvalPolicyHeading">Global approval policy</h2>
+        <p>Choose a saved global preset, not a permission grant for one project. Plan and Chat remain restricted; project, agent and conversation rules may still require approvals.</p>
+        <p id="approvalSavedStatus" class="settings-note" role="status" aria-live="polite">Reading saved preset…</p>
         <div class="approval-options">
           <label><input type="radio" name="approvalProfile" value="recommended" checked /><span><strong>Recommended</strong><small>Safe reads run automatically; edits, commands, browser, Blender, and external actions ask first.</small></span><em>DEFAULT</em></label>
           <label><input type="radio" name="approvalProfile" value="strict" /><span><strong>Always ask</strong><small>Also asks before reading files. Safest, but produces many interruptions.</small></span></label>
-          <label><input type="radio" name="approvalProfile" value="trusted" /><span><strong>Trusted project</strong><small>Build may edit files and run commands without asking. External, browser, and Blender actions still ask.</small></span></label>
+          <label><input type="radio" name="approvalProfile" value="trusted" /><span><strong>Trusted Build (global)</strong><small>This preset reduces prompts for Build edits and commands across projects; it is not unrestricted access. Skills, external folders, web and browser tools, and delegated tasks can still ask.</small></span></label>
         </div>
+        <section class="task-reference-card" aria-labelledby="taskReferencePolicyHeading" data-no-i18n>
+          <div class="task-reference-section-head"><h3 id="taskReferencePolicyHeading" data-tr-label="title">Preapproved task reads</h3><span class="task-reference-badge" data-tr-label="bounded">Current task only</span></div>
+          <p data-tr-label="policyDescription">Authorize selected text-file copies for the next typed Build message in one conversation. The selected model can use those references without needing to read the originals. Native tool requests still follow the saved policy.</p>
+          <p id="taskReferencePolicyStatus" role="status" aria-live="polite">No preapproved references.</p>
+          <div class="task-reference-actions"><button type="button" class="secondary-button" data-task-reference-open aria-haspopup="dialog" aria-controls="taskReferenceDialog" data-tr-label="manage">Manage task read scope</button><button type="button" class="task-reference-revoke" data-task-reference-revoke data-tr-label="revoke" hidden>Revoke now</button></div>
+        </section>
+        <section class="unattended-policy-card" aria-labelledby="unattendedPolicyHeading" data-no-i18n>
+          <div class="unattended-policy-head"><h3 id="unattendedPolicyHeading" data-ud-label="title">Unattended document tasks</h3><span class="unattended-badge" data-ud-label="bounded">Bounded</span></div>
+          <p data-ud-label="policyDescription">Run a separate document task on explicitly selected text-file copies with a time limit. No native tool permissions change, and you can revoke the task anytime.</p>
+          <p id="unattendedPolicyStatus" role="status" aria-live="polite">No active document task.</p>
+          <div class="unattended-actions"><button type="button" class="secondary-button" data-unattended-open aria-haspopup="dialog" aria-controls="unattendedDocumentDialog" data-ud-label="manage">Manage document tasks</button><button type="button" class="unattended-revoke" data-unattended-revoke data-ud-label="revoke" hidden>Revoke now</button></div>
+        </section>
+        <section class="approval-readiness" id="approvalReadiness" data-level="pending" aria-labelledby="approvalReadinessHeading">
+          <div class="approval-readiness-head"><h3 id="approvalReadinessHeading">Before leaving a task running</h3><button type="button" class="secondary-button" id="approvalRecheckButton" aria-label="Recheck active engine permissions">Recheck engine</button></div>
+          <dl class="approval-readiness-context"><div><dt>Selected role</dt><dd id="approvalSelectedRole">Unknown</dd></div><div><dt>Actual working folder</dt><dd><code id="approvalWorkingFolder">Unknown</code></dd></div></dl>
+          <p id="approvalReadinessStatus" role="status" aria-live="polite" class="approval-readiness-status">Engine configuration not checked.</p>
+          <p id="approvalEngineStatus">Engine configuration not checked.</p>
+          <dl class="approval-engine-grid" id="approvalEngineRules" hidden>
+            <div><dt>Build file edits</dt><dd id="approvalEngineEdit">Unknown</dd></div>
+            <div><dt>Build commands</dt><dd id="approvalEngineBash">Unknown</dd></div>
+            <div><dt>Build skills</dt><dd id="approvalEngineSkill">Unknown</dd></div>
+            <div><dt>Outside working folder</dt><dd id="approvalEngineExternal">Unknown</dd></div>
+            <div><dt>Delegation</dt><dd id="approvalEngineTask">Unknown</dd></div>
+            <div><dt>Web fetch</dt><dd id="approvalEngineWeb">Unknown</dd></div>
+            <div><dt>Web search</dt><dd id="approvalEngineSearch">Unknown</dd></div>
+          </dl>
+          <p>These are reported configuration entries, not a guarantee of how an individual request will be decided.</p>
+          <p>Check that the task uses the intended project folder and review any additional permissions it needs before leaving. Actions outside your approved scope can still pause the task.</p>
+        </section>
+        <p class="settings-note" id="approvalRestartNote">After saving, finish running tasks and restart Seneschal and its OpenCode engine. Reloading or closing a browser alone does not activate the new policy. The installed restart helper, scripts/restart-seneschal.ps1, asks for confirmation.</p>
         <div class="approval-warning">Review each action before choosing Allow once or Reject. Remembered approvals have a separately reviewed scope where supported.</div>
-        <label class="approval-announcement"><input type="checkbox" id="approvalVoiceAlerts" /><span><strong>Voice approval alerts</strong><small>Quietly announce that an approval is waiting, using a local device voice when available. No request details are spoken.</small></span></label>
-        <p id="approvalRemoteNote" hidden>Your phone can review this level and answer individual approval requests. Change the global access level on the host PC.</p><div class="modal-error" id="approvalPolicyError" hidden></div>
-        <div class="modal-actions"><button type="button" id="approvalCancelButton" class="secondary-button">Cancel</button><button type="button" id="approvalRetryButton" class="secondary-button" hidden>Retry connection</button><button type="submit" id="approvalSaveButton" class="primary-button">Save policy</button></div>
+        <label class="approval-announcement"><input type="checkbox" id="approvalVoiceAlerts" aria-describedby="approvalPolicyVoiceRouteStatus" /><span><strong>Voice approval alerts</strong><small>Announce pending approvals using your reply voice provider. Review cloud consent separately in Voice settings. No request details are spoken.</small></span></label>
+        <p id="approvalPolicyVoiceRouteStatus" role="status" aria-live="polite">Voice approval alerts are off.</p>
+        <p id="approvalRemoteNote" hidden>Your phone can review the saved global preset and answer individual approval requests. Change the preset on the host PC.</p><div class="modal-error" id="approvalPolicyError" role="alert" hidden></div>
+        <div class="modal-actions"><button type="button" id="approvalCancelButton" class="secondary-button">Close</button><button type="button" id="approvalRetryButton" class="secondary-button" hidden>Retry connection</button><button type="submit" id="approvalSaveButton" class="primary-button">Save policy</button></div>
       </form>
+    </dialog>
+
+    <dialog class="task-reference-dialog" id="taskReferenceDialog" aria-labelledby="taskReferenceTitle" aria-describedby="taskReferenceDescription" data-no-i18n>
+      <header class="task-reference-header">
+        <div><p class="task-reference-eyebrow" data-tr-label="eyebrow">NORMAL BUILD CONVERSATION · EXPLICIT DATA SCOPE</p><h2 id="taskReferenceTitle" data-tr-label="title">Preapproved task reads</h2><p id="taskReferenceDescription" data-tr-label="description">Choose ordinary text-file copies for a single task in the current Build conversation. No original file is modified. This does not grant native tool approvals, shell commands, network actions, or broad folder access.</p></div>
+        <button id="taskReferenceClose" class="secondary-button" type="button" data-tr-label="close" autofocus>Close</button>
+      </header>
+      <div class="task-reference-main">
+        <p id="taskReferenceStatus" class="task-reference-status" role="status" aria-live="polite" aria-atomic="true">Checking the host…</p>
+        <p id="taskReferenceError" class="task-reference-error" role="alert" hidden></p>
+        <section class="task-reference-panel" id="taskReferenceActive" aria-labelledby="taskReferenceActiveHeading" hidden>
+          <div class="task-reference-section-head"><h3 id="taskReferenceActiveHeading" data-tr-label="activeHeading">Current authorization</h3><button type="button" class="task-reference-revoke" data-task-reference-revoke data-tr-label="revoke">Revoke now</button></div>
+          <dl id="taskReferenceActiveDetails" class="task-reference-details"></dl>
+          <p class="task-reference-note" data-tr-label="revokeNote">Revoke removes unused copies and prevents future attachment. Information already sent to a model cannot be withdrawn; stop a running task separately if needed.</p>
+        </section>
+        <section class="task-reference-panel" aria-labelledby="taskReferencePrepareHeading">
+          <h3 id="taskReferencePrepareHeading" data-tr-label="prepareHeading">Prepare the next Build task</h3>
+          <dl class="task-reference-details">
+            <div><dt data-tr-label="conversation">Conversation</dt><dd id="taskReferenceContextSession" dir="auto">Not selected</dd></div>
+            <div><dt data-tr-label="directory">Working folder</dt><dd id="taskReferenceContextDirectory" dir="auto">Not selected</dd></div>
+            <div><dt data-tr-label="model">Selected model</dt><dd id="taskReferenceContextModel" dir="auto">Not selected</dd></div>
+            <div><dt data-tr-label="role">Agent role</dt><dd id="taskReferenceContextRole" dir="auto">Not selected</dd></div>
+          </dl>
+          <form id="taskReferenceForm" aria-describedby="taskReferenceFormHelp" novalidate>
+            <fieldset id="taskReferenceFields" disabled>
+              <legend data-tr-label="scopeHeading">Choose the exact scope</legend>
+              <label for="taskReferenceTime"><span data-tr-label="timeLimit">Authorization expires after</span><select id="taskReferenceTime"><option value="5" data-tr-label="minutes5">5 minutes</option><option value="15" data-tr-label="minutes15" selected>15 minutes</option><option value="30" data-tr-label="minutes30">30 minutes</option><option value="60" data-tr-label="minutes60">60 minutes</option></select></label>
+              <label for="taskReferenceFiles"><span data-tr-label="files">Reference files (explicit copies)</span><input id="taskReferenceFiles" type="file" accept=".txt,.md,.csv,.tsv" multiple required aria-describedby="taskReferenceFileHelp taskReferenceFileSummary" /></label>
+              <p id="taskReferenceFileHelp" class="task-reference-note" data-tr-label="fileHelp">Choose 1–8 ordinary UTF-8 files, at most 192 KiB total. You may select files outside the project. Only those copies are included, never folder access or credentials.</p>
+              <p id="taskReferenceFileSummary" class="task-reference-note" role="status" aria-live="polite">No files selected.</p>
+              <ul id="taskReferenceFileList" class="task-reference-file-list" aria-label="Selected file names" hidden></ul>
+              <div class="task-reference-consent">
+                <p id="taskReferencePreview" class="task-reference-note"></p>
+                <p data-tr-label="historyWarning">Management and initial attachment are PC-only. The selected provider receives these copies as part of normal conversation history on the next typed Build send; they can appear on paired devices. Later messages or model switches may include that history. Sent data cannot be recalled. Start a new conversation to keep later providers separate.</p>
+                <label for="taskReferenceConsent" class="task-reference-check"><input id="taskReferenceConsent" type="checkbox" required aria-describedby="taskReferencePreview" /><span data-tr-label="consent">I authorize these exact file copies for one Build message in this conversation, using the displayed model.</span></label>
+              </div>
+              <div class="task-reference-actions"><button id="taskReferenceEnable" class="primary-button" type="submit" data-tr-label="enable" disabled>Authorize next Build task</button></div>
+            </fieldset>
+            <p id="taskReferenceFormHelp" class="task-reference-note" role="status" aria-live="polite">Checking the host…</p>
+          </form>
+        </section>
+        <section class="task-reference-panel" id="taskReferenceLast" aria-labelledby="taskReferenceLastHeading" hidden>
+          <h3 id="taskReferenceLastHeading" data-tr-label="lastHeading">Last authorization</h3><dl id="taskReferenceLastDetails" class="task-reference-details"></dl>
+          <p class="task-reference-note" data-tr-label="lastNote">References are attached once. Authorize a new scope for another task. Authorizations are held only in the running host.</p>
+        </section>
+      </div>
+    </dialog>
+
+    <dialog class="unattended-dialog" id="unattendedDocumentDialog" aria-labelledby="unattendedDocumentTitle" aria-describedby="unattendedDocumentDescription" data-no-i18n>
+      <header class="unattended-header">
+        <div><p class="unattended-eyebrow" data-ud-label="eyebrow">INDEPENDENT DOCUMENT JOB</p><h2 id="unattendedDocumentTitle" data-ud-label="title">Unattended document tasks</h2><p id="unattendedDocumentDescription" data-ud-label="description">Ask your chosen model to summarize, draft, organize, or review text. Your regular chat and its approval policy stay unchanged.</p></div>
+        <button type="button" class="secondary-button" id="unattendedDocumentClose" data-ud-label="close" autofocus>Close</button>
+      </header>
+      <div class="unattended-main">
+        <p id="unattendedConnectionStatus" class="unattended-status" role="status" aria-live="polite" aria-atomic="true" data-ud-label="checking">Checking the host…</p>
+        <p class="unattended-error" id="unattendedDocumentError" role="alert" hidden></p>
+        <section class="unattended-active" id="unattendedActiveTask" aria-labelledby="unattendedActiveHeading" hidden>
+          <div class="unattended-section-head"><h3 id="unattendedActiveHeading" data-ud-label="activeHeading">Current task</h3><button type="button" class="unattended-revoke" data-unattended-revoke data-ud-label="revoke">Revoke now</button></div>
+          <dl id="unattendedActiveSummary" class="unattended-details"></dl>
+          <p class="unattended-note" data-ud-label="revokeNote">Revoking stops the local task and discards a pending result. Information already sent to a model cannot be withdrawn, and charges may still apply.</p>
+        </section>
+        <section class="unattended-new" aria-labelledby="unattendedNewHeading">
+          <h3 id="unattendedNewHeading" data-ud-label="newHeading">Prepare a task</h3>
+          <dl class="unattended-details unattended-context">
+            <div><dt data-ud-label="conversation">Conversation</dt><dd id="unattendedContextSession" dir="auto">Not selected</dd></div>
+            <div><dt data-ud-label="project">Working folder</dt><dd id="unattendedContextDirectory" dir="auto">Not selected</dd></div>
+            <div><dt data-ud-label="model">Selected model</dt><dd id="unattendedContextModel" dir="auto">Not selected</dd></div>
+          </dl>
+          <form id="unattendedDocumentForm" aria-describedby="unattendedStartHelp" novalidate>
+            <fieldset id="unattendedTaskFields" disabled>
+              <legend data-ud-label="scopeHeading">Task scope</legend>
+              <div class="unattended-grid">
+                <label for="unattendedTaskType"><span data-ud-label="taskType">Task type</span><select id="unattendedTaskType"><option value="summary" data-ud-label="summary">Summarize</option><option value="draft" data-ud-label="draft">Draft a document</option><option value="organize" data-ud-label="organize">Organize notes or data</option><option value="review" data-ud-label="review">Review and suggest edits</option></select></label>
+                <label for="unattendedTimeLimit"><span data-ud-label="timeLimit">Time limit</span><select id="unattendedTimeLimit"><option value="5" data-ud-label="minutes5">5 minutes</option><option value="15" data-ud-label="minutes15" selected>15 minutes</option><option value="30" data-ud-label="minutes30">30 minutes</option><option value="60" data-ud-label="minutes60">60 minutes</option></select></label>
+              </div>
+              <label for="unattendedInstructions"><span data-ud-label="instructions">What should the model produce?</span><textarea rows="4" id="unattendedInstructions" maxlength="4000" required placeholder="For example: Summarize the meeting notes and list action items." data-ud-placeholder="instructionsPlaceholder" aria-describedby="unattendedInstructionsHelp"></textarea></label>
+              <p id="unattendedInstructionsHelp" class="unattended-note" data-ud-label="instructionsHelp">Use ordinary document requests. Up to 4,000 characters; the model has no native tools, browser, shell, or delegation.</p>
+              <label for="unattendedFiles"><span data-ud-label="files">Input files (explicit copies)</span><input id="unattendedFiles" type="file" accept=".txt,.md,.csv,.tsv" multiple aria-describedby="unattendedFilesHelp unattendedFileSummary" /></label>
+              <p id="unattendedFilesHelp" class="unattended-note" data-ud-label="filesHelp">Choose up to eight ordinary UTF-8 text files, at most 192 KiB total. You may select files from another folder; this grants access only to those copies. No original file is modified. Draft tasks may use no files.</p>
+              <p id="unattendedFileSummary" class="unattended-note" role="status" aria-live="polite" data-ud-label="noFiles">No files selected.</p>
+              <ul id="unattendedFileList" class="unattended-file-list" hidden aria-label="Selected file names"></ul>
+              <label for="unattendedOutputName"><span data-ud-label="output">New result filename</span><input id="unattendedOutputName" type="text" autocomplete="off" spellcheck="false" maxlength="100" value="document-result.md" required aria-describedby="unattendedOutputHelp" /></label>
+              <p id="unattendedOutputHelp" class="unattended-note" data-ud-label="outputHelp">A new .txt or .md result is stored on the host. Download it after completion; existing files are not overwritten.</p>
+              <div class="unattended-consent">
+                <h4 data-ud-label="reviewScope">Review before starting</h4>
+                <p id="unattendedScopePreview" class="unattended-note"></p>
+                <p data-ud-label="disclosure">Your instructions and selected file contents will be sent to the displayed model provider. Do not select private or sensitive material unless you are authorized and trust that provider. No broader computer access is granted.</p>
+                <label class="unattended-check" for="unattendedConsent"><input id="unattendedConsent" type="checkbox" aria-describedby="unattendedScopePreview" required /><span data-ud-label="consent">I authorize this exact task, selected data, model, and time limit.</span></label>
+              </div>
+              <div class="unattended-actions"><button type="submit" class="primary-button" id="unattendedStart" data-ud-label="start" disabled>Start document task</button></div>
+            </fieldset>
+            <p id="unattendedStartHelp" class="unattended-note" role="status" aria-live="polite">Checking the host…</p>
+          </form>
+        </section>
+        <section class="unattended-history" aria-labelledby="unattendedHistoryHeading">
+          <div class="unattended-section-head"><h3 id="unattendedHistoryHeading" data-ud-label="history">Recent results</h3><button type="button" class="secondary-button" id="unattendedRefresh" data-ud-label="refresh">Refresh</button></div>
+          <p class="unattended-note" data-ud-label="historyHelp">Download completed results here. The recent list resets when Seneschal restarts; saved files remain in its managed data/unattended-documents/results directory. Native approvals stay unchanged.</p>
+          <p class="unattended-note" id="unattendedHistoryEmpty" data-ud-label="noResults">No recent document tasks.</p><div id="unattendedResults" class="unattended-results"></div>
+        </section>
+      </div>
     </dialog>
 
     <dialog class="modal chat-space-modal" id="chatGPTDialog">
@@ -586,7 +762,7 @@
               <article><header><span class="agent-role-mark build">B</span><div><strong>Build</strong><small>Implementation and verification</small></div></header><textarea class="studio-editor compact" id="buildAgentEditor" spellcheck="true"></textarea><footer><button type="button" class="secondary-button" data-undo-instruction="agent-build">Undo</button><button type="button" class="primary-button" data-save-instruction="agent-build">Save Build</button></footer></article>
               <article><header><span class="agent-role-mark plan">P</span><div><strong>Plan</strong><small>Read-only analysis and strategy</small></div></header><textarea class="studio-editor compact" id="planAgentEditor" spellcheck="true"></textarea><footer><button type="button" class="secondary-button" data-undo-instruction="agent-plan">Undo</button><button type="button" class="primary-button" data-save-instruction="agent-plan">Save Plan</button></footer></article>
             </div>
-            <p class="studio-footnote">These notes cannot grant tools or bypass permissions. The permission inspector remains authoritative.</p>
+            <p class="studio-footnote">These notes cannot grant tools or bypass permissions. The OpenCode engine remains authoritative.</p>
           </section>
 
           <section class="studio-panel" data-instruction-panel="skills">
@@ -749,6 +925,7 @@
     <div class="toast-region" id="toastRegion" aria-live="polite"></div>
     <section class="ares-companion" id="aresCompanion" aria-label="Seneschal voice companion" hidden>
       <header><button class="ares-drag" type="button" id="aresDrag" aria-label="Move Seneschal; drag or use arrow keys" title="Drag to move; arrow keys also move">Seneschal <span aria-hidden="true">⠿</span></button><button class="ares-compact-layout" type="button" id="aresCompactLayout" popovertarget="aresLayoutPanel" aria-label="Companion layout" title="Choose sidebar, position or size">⋮</button>
+        <button class="ares-desktop-presence" type="button" id="aresDesktopPresence" aria-label="Desktop companion" aria-pressed="false" aria-describedby="aresDesktopPresenceHint" data-desktop-state="off" hidden data-no-i18n><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M12 17v4M8 21h8"/><path data-desktop-on-mark d="m7.5 10 3 3 5.5-6"/><path data-desktop-alert-mark d="M12 7.5v3.8M12 13.8v.1"/></svg><span data-desktop-label>Desktop off</span></button>
         <button type="button" id="aresMinimize" aria-label="Minimize Seneschal" aria-expanded="true" aria-controls="aresCanvas">−</button><button type="button" id="aresMaximize" aria-label="Maximize Seneschal" aria-pressed="false">⛶</button><button type="button" id="aresClose" aria-label="Hide Seneschal companion">×</button></header>
       <div class="ares-canvas" id="aresCanvas" role="img" tabindex="0" aria-label="Seneschal 3D view; drag to rotate the camera, or use arrow keys" aria-describedby="aresCameraHelp"></div>
       <p class="ares-status" id="aresStatus" role="status" aria-live="polite">Idle</p>
@@ -769,6 +946,13 @@
         <p id="aresCameraHelp">Drag the character to rotate. Drag its header to move.</p>
         <div class="ares-layout-arrows"><button type="button" data-ares-orbit="left" aria-label="Rotate camera left">↶</button><button type="button" data-ares-orbit="up" aria-label="Rotate camera up">↑</button><button type="button" data-ares-orbit="down" aria-label="Rotate camera down">↓</button><button type="button" data-ares-orbit="right" aria-label="Rotate camera right">↷</button></div>
         <div class="ares-layout-sizes"><button type="button" id="aresCameraReset">Front view</button><button type="button" id="aresReset">Reset layout</button></div>
+        <div class="ares-performance-style">
+          <label for="aresPerformanceStyle">Character animation</label>
+          <select id="aresPerformanceStyle" aria-describedby="aresPerformanceHelp"><option value="expressive">Expressive · full performance</option><option value="professional">Professional · calm motion</option><option value="minimal">Minimal · still expressions</option></select>
+          <p id="aresPerformanceHelp">Choose how animated the mascot is. Status and speech still work in Minimal mode.</p>
+        </div>
+        <button type="button" class="ares-reset" id="aresDesktopPresenceMenu" aria-pressed="false" aria-describedby="aresDesktopPresenceHint" data-desktop-state="off" hidden data-no-i18n>Turn on desktop companion</button>
+        <p id="aresDesktopPresenceHint" role="status" aria-live="polite" hidden data-no-i18n></p>
       </div>
     </section>
     <dialog class="ares-stage" id="aresStage" aria-label="Full-screen Seneschal voice companion"></dialog>
@@ -813,7 +997,7 @@
       </div>
     </dialog>
     <dialog class="creator-dialog" id="creatorViewer" aria-label="Your extension panel"><header><div><h2>Your panel</h2></div><button type="button" id="creatorViewerEdit">Edit feature</button><button type="button" id="creatorViewerDelete" class="creator-delete">Delete feature</button><button type="button" id="creatorViewerClose">Close</button></header><p id="creatorViewerStatus" role="status" aria-live="polite"></p><div id="creatorViewerBody" class="creator-body"></div></dialog>
-    <section id="workspaceQuickPanel" class="workspace-quick-panel" data-inline-help popover="auto" role="region" aria-labelledby="workspaceQuickTitle"><header><h2 id="workspaceQuickTitle">Workspace</h2><button type="button" id="workspaceQuickClose" aria-label="Close Workspace menu">×</button></header><p>Available here while you work. Your chat stays open.</p><button type="button" id="workspaceCreator" aria-haspopup="dialog"><span aria-hidden="true">✦</span><span><strong>Creator</strong><small>Create and manage your own features</small></span></button><button type="button" id="workspaceManageAccess"><span aria-hidden="true">◇</span><span><strong>Manage access</strong><small>Approvals and access levels</small></span></button><button type="button" id="workspaceQuickGuide"><span aria-hidden="true">?</span><span><strong>Help &amp; guides</strong><small>Short answers while you work</small></span></button></section>
+    <section id="workspaceQuickPanel" class="workspace-quick-panel" data-inline-help popover="auto" role="region" aria-labelledby="workspaceQuickTitle"><header><h2 id="workspaceQuickTitle">Workspace</h2><button type="button" id="workspaceQuickClose" aria-label="Close Workspace menu">×</button></header><p>Available here while you work. Your chat stays open.</p><button type="button" id="workspaceCreator" aria-haspopup="dialog"><span aria-hidden="true">✦</span><span><strong>Creator</strong><small>Create and manage your own features</small></span></button><button type="button" id="workspaceManageAccess"><span aria-hidden="true">◇</span><span><strong>Manage access</strong><small>Approvals and access levels</small></span></button><button type="button" data-task-reference-open aria-haspopup="dialog" aria-controls="taskReferenceDialog" data-no-i18n><span aria-hidden="true">◇</span><span><strong data-tr-label="title">Preapproved task reads</strong><small data-tr-label="quickDescription">Authorize file copies for the next Build task</small></span></button><button type="button" data-unattended-open aria-haspopup="dialog" aria-controls="unattendedDocumentDialog" data-no-i18n><span aria-hidden="true">◷</span><span><strong data-ud-label="title">Unattended document tasks</strong><small data-ud-label="quickDescription">Run a time-limited document task</small></span></button><button type="button" id="workspaceQuickGuide"><span aria-hidden="true">?</span><span><strong>Help &amp; guides</strong><small>Short answers while you work.</small></span></button></section>
     <dialog class="workspace-utility-dialog" id="creatorDeleteDialog" aria-labelledby="creatorDeleteTitle" aria-describedby="creatorDeleteExplanation"><header><h2 id="creatorDeleteTitle">Delete feature?</h2></header><p id="creatorDeleteName" data-no-i18n></p><p id="creatorDeleteExplanation">This removes the feature, its saved inputs and version history. Your chats, files and other features stay intact. To keep its data, choose Cancel and use Hide instead.</p><p id="creatorDeleteError" role="alert" hidden></p><div class="utility-actions"><button type="button" id="creatorDeleteCancel" autofocus>Cancel</button><button type="button" id="creatorDeleteConfirm" class="creator-delete">Delete feature</button></div></dialog>
     <dialog class="workspace-utility-dialog" id="panelSizesDialog" aria-labelledby="panelSizesTitle"><header><h2 id="panelSizesTitle">Panel sizes</h2><button type="button" id="panelSizesClose">Done</button></header><p>Drag a sidebar’s inner edge or use these sliders. Your choice is saved on this device and adapts to smaller screens.</p><label for="leftPanelWidth">Left sidebar <output id="leftPanelWidthValue" for="leftPanelWidth"></output></label><input id="leftPanelWidth" type="range" min="220" max="380" step="1"><label for="rightPanelWidth">Right sidebar <output id="rightPanelWidthValue" for="rightPanelWidth"></output></label><input id="rightPanelWidth" type="range" min="260" max="440" step="1"><p>On an edge handle, use ← / → to resize, Shift for a bigger step, Home to reset, or Escape to cancel a drag.</p><button type="button" id="panelSizesReset">Reset panel sizes</button><p id="panelSizesStatus" role="status"></p></dialog>
     <dialog class="guide-dialog" id="guideDialog" aria-labelledby="guideTitle"><header><div><small>SENESCHAL FIELD GUIDE</small><h2 id="guideTitle">Make it yours.</h2><p>Short, practical answers. No model calls.</p></div><button id="guideClose" type="button">Close</button></header><label class="guide-search" for="guideSearch">Find a feature<input id="guideSearch" type="search" placeholder="Try timers, voice or permissions…"></label><div class="guide-layout"><nav id="guideTopics" aria-label="Guide topics"></nav><article id="guideArticle" tabindex="0"></article></div></dialog>
@@ -833,6 +1017,8 @@
     <script src="/workspace/wallpapers.js" defer></script>
     <script src="/workspace/approval-review.js" defer></script>
     <script src="/workspace/memory.js" defer></script>
+    <script src="/workspace/unattended-documents.js" defer></script>
+    <script src="/workspace/task-reference-scope.js" defer></script>
     <script src="/workspace/app.js" defer></script>
     <script src="/workspace/maintenance.js" defer></script>
     <script src="/workspace/markdown.js" defer></script>

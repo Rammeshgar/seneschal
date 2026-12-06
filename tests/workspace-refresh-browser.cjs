@@ -8,7 +8,7 @@ const { chromium } = require(process.argv[2]);
 const root = path.join(__dirname, '..');
 const app = fs.readFileSync(path.join(root, 'app/app.js'), 'utf8');
 const html = fs.readFileSync(path.join(root, 'app/index.html'), 'utf8');
-const refreshCode = app.slice(app.indexOf('  function setWorkspaceRefreshState('), app.indexOf('  function bindEvents()'));
+const refreshCode = app.slice(app.indexOf('  function isUnattendedSession('), app.indexOf('  function ordinarySessions(')) + app.slice(app.indexOf('  function setWorkspaceRefreshState('), app.indexOf('  function bindEvents()'));
 const menu = html.slice(html.indexOf('<div class="workspace-tools-panel"'), html.indexOf('<div class="usage-card"'));
 (async () => {
   const browser = await chromium.launch({ executablePath: 'C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe', headless: true });

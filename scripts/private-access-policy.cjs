@@ -50,10 +50,13 @@ function requestBoundary(req, config) {
 
 function allowedRoute(method, pathname) {
   if (method === 'GET' && ['/workspace/approval-review.js','/workspace/approval-review.css','/workspace/memory.js','/workspace/memory.css'].includes(pathname)) return true;
+  // These are static, non-sensitive UI assets only. Their PC-local controls
+  // remain unavailable on the phone; neither management endpoint is forwarded.
+  if (method === 'GET' && ['/workspace/unattended-documents.js','/workspace/unattended-documents.css','/workspace/task-reference-scope.js','/workspace/task-reference-scope.css'].includes(pathname)) return true;
   if (pathname === '/workspace/memory/session') return ['GET','POST'].includes(method);
   if (pathname === '/workspace/memory/send') return method === 'POST';
   if (method === 'GET' && /^\/workspace\/(?:wallpapers\.(?:js|css)|wallpapers\/(?:legacy-worlds|citylight-world|afterlight-worlds|afterlight-engine)\.js)$/.test(pathname)) return true;
-  if (method === 'GET' && /^\/workspace\/(?:ares(?:-scene)?\.js|ares\.css|assets\/ares\/(?:ares\.glb|three\.module\.js|GLTFLoader\.js|BufferGeometryUtils\.js))$/.test(pathname)) return true;
+  if (method === 'GET' && /^\/workspace\/(?:ares(?:-scene)?\.js|ares\.css|assets\/ares\/(?:ares(?:-atelier)?\.glb|three\.module\.js|GLTFLoader\.js|BufferGeometryUtils\.js))$/.test(pathname)) return true;
   if (method === 'GET' && pathname === '/workspace/nvidia-speech.js') return true;
   if (method === 'GET' && pathname === '/workspace/nvidia-speech/status') return true;
   if (method === 'POST' && /^\/workspace\/nvidia-speech\/(?:voices|transcribe|speak)$/.test(pathname)) return true;
