@@ -291,6 +291,11 @@ $script:entryDurationMs = 0
 $script:loopFrames = 0
 $script:loopDurationMs = 0
 $script:staticFrame = 0
+$script:previousClip = $null
+$script:atlasCache = [Collections.Specialized.OrderedDictionary]::new()
+$script:mouthFrames = @()
+$script:browserMouth = $null
+$script:mouthOpening = 0.0
 $script:workspaceFocused = $false
 $script:presenceInitialized = $false
 $script:shown = $false
@@ -315,7 +320,7 @@ function Read-Snapshot {
   try {
     $stream = [IO.File]::Open($statusPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
     try {
-      if ($stream.Length -gt 1024) { return $null }
+      if ($stream.Length -gt 2048) { return $null }
       $reader = [IO.StreamReader]::new($stream, [Text.Encoding]::UTF8)
       try { $value = $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
     } finally { $stream.Dispose() }
@@ -324,6 +329,7 @@ function Read-Snapshot {
     if ($null -eq $value.PSObject.Properties['workspaceFocused']) { $value | Add-Member -NotePropertyName 'workspaceFocused' -NotePropertyValue $false }
     elseif ($value.workspaceFocused -isnot [bool]) { return $null }
     if ($value.issuedAt -isnot [long] -and $value.issuedAt -isnot [int]) { return $null }
+    if ($value.mouth -and ($value.state -ne 'speaking' -or ($value.mouth.startedAt -isnot [long] -and $value.mouth.startedAt -isnot [int]) -or $value.mouth.levels -isnot [string] -or $value.mouth.levels -cnotmatch '^[0-9a-f]{1,1200}$')) { return $null }
     return $value
   } catch { return $null }
 }
@@ -366,7 +372,10 @@ function Read-Snapshot {
       </Grid>
       <Grid Grid.Row="1">
         <Viewbox Stretch="Uniform" MaxWidth="450" MaxHeight="450" Margin="16" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"><Ellipse Width="149" Height="149"><Ellipse.Fill><RadialGradientBrush><GradientStop Color="#34338686" Offset="0"/><GradientStop Color="#00223F4A" Offset="1"/></RadialGradientBrush></Ellipse.Fill></Ellipse></Viewbox>
-        <Image x:Name="CompanionModel" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Stretch="Uniform" IsHitTestVisible="False" RenderOptions.BitmapScalingMode="HighQuality" AutomationProperties.Name="Seneschal mascot"/>
+         <Grid x:Name="CompanionCurrentPose" IsHitTestVisible="False">
+           <Image x:Name="CompanionModel" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Stretch="Uniform" IsHitTestVisible="False" RenderOptions.BitmapScalingMode="HighQuality" AutomationProperties.Name="Seneschal mascot"/>
+           <Image x:Name="CompanionMouth" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Stretch="Uniform" IsHitTestVisible="False" RenderOptions.BitmapScalingMode="HighQuality" Opacity="0"/>
+         </Grid>
         <Image x:Name="CompanionTransition" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Stretch="Uniform" IsHitTestVisible="False" RenderOptions.BitmapScalingMode="HighQuality" Opacity="0"/>
       </Grid>
       <Border Grid.Row="2" x:Name="StatusBadge" CornerRadius="8" Background="#17282F" Padding="5,3"><TextBlock x:Name="StatusText" Foreground="#68DCD7" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/></Border>
@@ -390,6 +399,8 @@ $window.Add_SourceInitialized({
   [Windows.Interop.HwndSource]::FromHwnd($handle).AddHook($script:passiveHook)
 })
 $image = $window.FindName('CompanionModel')
+$currentPose = $window.FindName('CompanionCurrentPose')
+$mouthImage = $window.FindName('CompanionMouth')
 $transitionImage = $window.FindName('CompanionTransition')
 $statusText = $window.FindName('StatusText')
 $statusBadge = $window.FindName('StatusBadge')
@@ -852,24 +863,49 @@ function Update-TalkFeedback {
 $talkTimer.Add_Tick({ try { Update-TalkFeedback } catch { Stop-TalkTurn 'failed' } })
 
 function End-PoseTransition {
+  $script:previousClip = $null
+  $currentPose.BeginAnimation([Windows.UIElement]::OpacityProperty, $null)
+  $currentPose.Opacity = 1
   $transitionImage.BeginAnimation([Windows.UIElement]::OpacityProperty, $null)
   $transitionImage.Opacity = 0
   $transitionImage.Source = $null
 }
 
-function Fade-PreviousPose($previousImage) {
+function Fade-PreviousPose($previousClip, $previousImage) {
   End-PoseTransition
   if ($null -eq $previousImage -or -not $script:motion -or -not $script:shown) { return }
+  $script:previousClip = $previousClip
   $transitionImage.Source = $previousImage
-  # A very short opacity-only cross-fade avoids a harsh native atlas cut. This
-  # affects just the tiny mascot surface; no layout work or repeated fades.
-  $transitionImage.Tag = [Guid]::NewGuid()
-  $marker = $transitionImage.Tag
-  $overlay = $transitionImage
-  $fade = [Windows.Media.Animation.DoubleAnimation]::new(1.0, 0.0, [Windows.Duration]::new([TimeSpan]::FromMilliseconds(150)))
-  $fade.FillBehavior = [Windows.Media.Animation.FillBehavior]::Stop
-  $fade.Add_Completed({ if ($overlay.Tag -eq $marker) { $overlay.Source = $null } }.GetNewClosure())
+  # WPF interpolates opacity independently of the 18 fps sprite clock.
+  # Both clips advance during the dissolve, so the outgoing pose never freezes.
+  $duration = [Windows.Duration]::new([TimeSpan]::FromMilliseconds(260))
+  $fade = [Windows.Media.Animation.DoubleAnimation]::new(1.0, 0.0, $duration)
+  $reveal = [Windows.Media.Animation.DoubleAnimation]::new(0.0, 1.0, $duration)
+  foreach ($animation in @($fade,$reveal)) {
+    $animation.EasingFunction = [Windows.Media.Animation.SineEase]::new()
+    $animation.FillBehavior = [Windows.Media.Animation.FillBehavior]::Stop
+  }
   $transitionImage.BeginAnimation([Windows.UIElement]::OpacityProperty, $fade)
+  $currentPose.BeginAnimation([Windows.UIElement]::OpacityProperty, $reveal)
+}
+
+function Get-AtlasFrames([string]$name, [int]$count) {
+  if ($script:atlasCache.Contains($name)) { return ,$script:atlasCache[$name] }
+  $bitmap = [Windows.Media.Imaging.BitmapImage]::new()
+  $bitmap.BeginInit()
+  $bitmap.CacheOption = [Windows.Media.Imaging.BitmapCacheOption]::OnLoad
+  $bitmap.UriSource = [Uri]::new((Join-Path $assetDirectory $name), [UriKind]::Absolute)
+  $bitmap.EndInit(); $bitmap.Freeze()
+  $size = [int]$manifest.frameSize; $columns = [int]$manifest.columns
+  if ($bitmap.PixelWidth -ne ($size * $columns) -or $bitmap.PixelHeight -ne ($size * [Math]::Ceiling($count / $columns))) { throw 'Unexpected mascot pose atlas size.' }
+  $frames = New-Object 'System.Collections.Generic.List[Windows.Media.Imaging.CroppedBitmap]'
+  for ($i = 0; $i -lt $count; $i++) {
+    $rect = [Windows.Int32Rect]::new(($i % $columns) * $size, [Math]::Floor($i / $columns) * $size, $size, $size)
+    $sprite = [Windows.Media.Imaging.CroppedBitmap]::new($bitmap, $rect); $sprite.Freeze(); $frames.Add($sprite)
+  }
+  if ($script:atlasCache.Count -ge 3) { $script:atlasCache.RemoveAt(0) }
+  $script:atlasCache[$name] = $frames.ToArray()
+  return ,$script:atlasCache[$name]
 }
 
 function Apply-Clip([string]$state) {
@@ -877,6 +913,10 @@ function Apply-Clip([string]$state) {
   if ($clipMap.ContainsKey($state)) { $clipName = $clipMap[$state] }
   if ($clipName -eq $script:currentClip) { return }
   $previousPose = $image.Source
+  $outgoing = if ($script:frames.Count) { @{
+    name=$script:currentClip; frames=$script:frames; elapsed=$clock.ElapsedMilliseconds
+    entryFrames=$script:entryFrames; entryMs=$script:entryDurationMs; loopFrames=$script:loopFrames; loopMs=$script:loopDurationMs; still=$script:staticFrame
+  } }
   $entry = $manifest.clips.PSObject.Properties[$clipName].Value
   if ($null -eq $entry -or $entry.file -cne ($clipName + '.png') -or $entry.frames -lt 12 -or $entry.frames -gt 200 -or $entry.durationMs -lt 500 -or $entry.durationMs -gt 16000) { throw 'Incompatible mascot pose frames.' }
   # V2 distinguishes a deliberate entrance performance from the calm waiting loop.
@@ -890,19 +930,14 @@ function Apply-Clip([string]$state) {
     $introFrames = 0; $introMs = 0; $cycleFrames = [int]$entry.frames; $cycleMs = [int]$entry.durationMs
     $still = [int][Math]::Floor($entry.frames * 0.18)
   }
-  $bitmap = [Windows.Media.Imaging.BitmapImage]::new()
-  $bitmap.BeginInit()
-  $bitmap.CacheOption = [Windows.Media.Imaging.BitmapCacheOption]::OnLoad
-  $bitmap.UriSource = [Uri]::new((Join-Path $assetDirectory $entry.file), [UriKind]::Absolute)
-  $bitmap.EndInit(); $bitmap.Freeze()
-  $size = [int]$manifest.frameSize; $columns = [int]$manifest.columns
-  if ($bitmap.PixelWidth -ne ($size * $columns) -or $bitmap.PixelHeight -ne ($size * [Math]::Ceiling($entry.frames / $columns))) { throw 'Unexpected mascot pose atlas size.' }
-  $nextFrames = New-Object 'System.Collections.Generic.List[Windows.Media.Imaging.CroppedBitmap]'
-  for ($i = 0; $i -lt $entry.frames; $i++) {
-    $rect = [Windows.Int32Rect]::new(($i % $columns) * $size, [Math]::Floor($i / $columns) * $size, $size, $size)
-    $sprite = [Windows.Media.Imaging.CroppedBitmap]::new($bitmap, $rect); $sprite.Freeze(); $nextFrames.Add($sprite)
+  $script:frames = Get-AtlasFrames $entry.file $entry.frames
+  $script:mouthFrames = @()
+  $script:mouthOpening = 0
+  $mouthImage.Source = $null
+  $mouthImage.Opacity = 0
+  if ($clipName -eq 'speaking' -and [IO.File]::Exists((Join-Path $assetDirectory 'speaking-mouth.png'))) {
+    $script:mouthFrames = Get-AtlasFrames 'speaking-mouth.png' $entry.frames
   }
-  $script:frames = $nextFrames.ToArray()
   $script:durationMs = [int]$entry.durationMs
   $script:entryFrames = $introFrames; $script:entryDurationMs = $introMs
   $script:loopFrames = $cycleFrames; $script:loopDurationMs = $cycleMs
@@ -910,8 +945,8 @@ function Apply-Clip([string]$state) {
   $script:currentClip = $clipName
   $script:frame = -1
   $clock.Restart()
+  Fade-PreviousPose $outgoing $previousPose
   Render-Frame
-  Fade-PreviousPose $previousPose
 }
 
 function Paint-Status([string]$state, [string]$language, [bool]$motion, [string]$style, [bool]$stale) {
@@ -925,7 +960,7 @@ function Paint-Status([string]$state, [string]$language, [bool]$motion, [string]
     if ($previousMotion -ne $script:motion -or $previousStyle -ne $style) { Sync-Playback }
     return
   }
-  Apply-Clip $state
+  if (-not $script:talkId -or $state -in @('awaiting-approval','awaiting-answer')) { Apply-Clip $state }
   $script:displayState = $state
   $script:lastLanguage = $language
   $script:stale = $stale
@@ -962,30 +997,74 @@ function Paint-Status([string]$state, [string]$language, [bool]$motion, [string]
   Sync-Playback
 }
 
-function Render-Frame {
-  if ($script:frames.Count -eq 0) { return }
-  $elapsed = if ($script:style -eq 'professional') { $script:entryDurationMs + [int]($clock.ElapsedMilliseconds * 0.85) } else { $clock.ElapsedMilliseconds }
+function Get-ClipFrame([string]$name, [long]$elapsed, [int]$entryFrames, [int]$entryMs, [int]$loopFrames, [int]$loopMs, [int]$still) {
+  if (-not $script:motion) { return $still }
+  if ($script:style -eq 'professional') { $elapsed = $entryMs + [int]($elapsed * 0.85) }
   # A completed work performance holds a natural pose for the same short beat
   # as the live 3D renderer; approval alone repeats its attention entrance.
-  $restMs = if ($script:currentClip -in @('working','reading','researching','building','planning','using-tools','tool-finished','awaiting-approval','awaiting-answer','turn-ended','error','retrying','reconnecting','thinking')) { 950 } else { 0 }
-  if ($script:currentClip -eq 'awaiting-approval' -and $script:style -eq 'expressive' -and $script:entryDurationMs -gt 0 -and $script:loopDurationMs -gt 0) {
-    $elapsed = $elapsed % ($script:entryDurationMs + $script:loopDurationMs + $restMs)
+  $restMs = if ($name -in @('working','reading','researching','building','planning','using-tools','tool-finished','awaiting-approval','awaiting-answer','turn-ended','error','retrying','reconnecting','thinking')) { 950 } else { 0 }
+  if ($name -eq 'awaiting-approval' -and $script:style -eq 'expressive' -and $entryMs -gt 0 -and $loopMs -gt 0) {
+    $elapsed = $elapsed % ($entryMs + $loopMs + $restMs)
   }
-  $next = if (-not $script:motion) { $script:staticFrame }
-    elseif ($elapsed -lt $script:entryDurationMs) { [int][Math]::Floor(($elapsed * $script:entryFrames) / $script:entryDurationMs) }
-    elseif ($script:loopFrames -gt 0) {
-      $cycle = ($elapsed - $script:entryDurationMs) % ($script:loopDurationMs + $restMs)
-      $script:entryFrames + $(if ($cycle -ge $script:loopDurationMs) { $script:loopFrames - 1 } else { [int][Math]::Floor(($cycle * $script:loopFrames) / $script:loopDurationMs) })
+  if ($elapsed -lt $entryMs) { return [int][Math]::Floor(($elapsed * $entryFrames) / $entryMs) }
+  if ($loopFrames -gt 0) {
+    $cycle = ($elapsed - $entryMs) % ($loopMs + $restMs)
+    if ($cycle -ge $loopMs) { return ($entryFrames + $loopFrames - 1) }
+    return ($entryFrames + [int][Math]::Floor(($cycle * $loopFrames) / $loopMs))
+  }
+  return $still
+}
+
+function Get-MouthLevel([long]$now, [long]$elapsed) {
+  if (-not $script:motion -or -not $script:shown) { return 0.0 }
+  if ($script:talkPhase -eq 'speaking' -and $script:talkPlayback) { return [double]$script:talkPlayback.MouthLevel }
+  $mouth = $script:browserMouth
+  if ($mouth) {
+    $position = ($now - $mouth.startedAt) / 100.0
+    if ($position -lt 0 -or $position -ge $mouth.levels.Length) { return 0.0 }
+    $index = [int][Math]::Floor($position)
+    $a = [Convert]::ToInt32($mouth.levels.Substring($index,1),16)
+    $b = if ($index+1 -lt $mouth.levels.Length) { [Convert]::ToInt32($mouth.levels.Substring($index+1,1),16) } else { 0 }
+    return ($a + ($b-$a)*($position-$index)) / 15.0
+  }
+  # Browser-native synthesis does not expose waveform levels. This is a
+  # restrained approximation, only while the browser reports active speech.
+  if ($script:displayState -eq 'speaking' -and -not $script:stale) {
+    $t = $elapsed / 1000.0
+    return 0.55 * [Math]::Abs([Math]::Sin($t*8.6)) * (0.25 + 0.75 * [Math]::Abs([Math]::Sin($t*2.7)))
+  }
+  return 0.0
+}
+
+function Render-Frame {
+  if ($script:frames.Count -eq 0) { return }
+  $elapsed = $clock.ElapsedMilliseconds
+  $next = Get-ClipFrame $script:currentClip $elapsed $script:entryFrames $script:entryDurationMs $script:loopFrames $script:loopDurationMs $script:staticFrame
+  if ($next -ne $script:frame) {
+    $image.Source = $script:frames[$next]; $script:frame = $next
+    if ($script:mouthFrames.Count) { $mouthImage.Source = $script:mouthFrames[$next] }
+  }
+  if ($script:mouthFrames.Count) {
+    $level = Get-MouthLevel ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()) $elapsed
+    $script:mouthOpening += ($level - $script:mouthOpening) * 0.64
+    if ($script:mouthOpening -lt 0.01) { $script:mouthOpening = 0 }
+    $mouthImage.Opacity = $script:mouthOpening
+  }
+  if ($script:previousClip) {
+    if ($elapsed -ge 260) { End-PoseTransition }
+    else {
+      $old = $script:previousClip
+      $previousFrame = Get-ClipFrame $old.name ($old.elapsed + $elapsed) $old.entryFrames $old.entryMs $old.loopFrames $old.loopMs $old.still
+      $transitionImage.Source = $old.frames[$previousFrame]
     }
-    else { $script:staticFrame }
-  if ($next -ne $script:frame) { $image.Source = $script:frames[$next]; $script:frame = $next }
+  }
   # A completed one-shot holds a meaningful pose, without an unnecessary timer.
-  if ($script:loopFrames -eq 0 -and $elapsed -ge $script:entryDurationMs) { $animationTimer.Stop() }
+  if (-not $script:previousClip -and $script:loopFrames -eq 0 -and ($elapsed -ge $script:entryDurationMs -or $script:style -eq 'professional')) { $animationTimer.Stop() }
 }
 
 function Sync-Playback {
   if ($script:motion -and $script:shown) { $clock.Start(); $animationTimer.Start() }
-  else { $clock.Stop(); $animationTimer.Stop(); End-PoseTransition }
+  else { $clock.Stop(); $animationTimer.Stop(); End-PoseTransition; $script:mouthOpening = 0; $mouthImage.Opacity = 0 }
   Render-Frame
 }
 
@@ -1062,6 +1141,7 @@ $initial = Read-Snapshot
 if ($null -eq $initial -or -not (Host-IsAlive)) { throw 'No active Seneschal desktop display lease.' }
 $script:leaseTime = [long]$initial.issuedAt
 $initialStale = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - $script:leaseTime -gt 90000
+if (-not $initialStale) { $script:browserMouth = $initial.mouth }
 if ($initialStale) { Paint-Status 'reconnecting' $initial.language $initial.motion $initial.style $true }
 else { Paint-Status $initial.state $initial.language $initial.motion $initial.style $false }
 
@@ -1082,10 +1162,12 @@ $statusTimer.Add_Tick({
     # opt-in lasts until user close or host exit, not a foreground-page timer.
     # Stale activity is never shown as current; a fresh snapshot resumes it.
     if ($age -gt 90000) {
+      $script:browserMouth = $null
       Paint-Status 'reconnecting' $script:language $script:motionRequested $script:style $true
       Apply-Presence $false
     }
     elseif ($null -ne $snapshot) {
+      $script:browserMouth = $snapshot.mouth
       Paint-Status $snapshot.state $snapshot.language $snapshot.motion $snapshot.style $false
       Apply-Presence $snapshot.workspaceFocused
     }

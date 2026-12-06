@@ -14,7 +14,8 @@ const out = path.join(root, 'scripts', 'desktop-companion-assets');
 const size = 256, columns = 8, fps = 18;
 const clips = ['idle', 'working', 'reading', 'researching', 'building', 'planning', 'using-tools', 'tool-finished', 'awaiting-approval', 'awaiting-answer', 'turn-ended', 'error', 'retrying', 'reconnecting', 'listening', 'speaking', 'preparing-voice', 'thinking', 'mic-muted'];
 const previewOnly=process.env.SENESCHAL_ATLAS_PREVIEW?.split(',').filter(Boolean)||null;
-const captureClips=previewOnly||clips;
+const speechOnly = process.env.SENESCHAL_ATLAS_SPEECH === '1';
+const captureClips=previewOnly||(speechOnly?['speaking']:clips);
 assert.ok(captureClips.length&&captureClips.every(clip=>clips.includes(clip)),'Unknown atlas preview state');
 const moduleSource = `
 import { createAresView } from '/workspace/ares-scene.js';
@@ -22,7 +23,7 @@ import { createAresView } from '/workspace/ares-scene.js';
 // actual renderer remains in expressive-motion mode for sampled frames.
 window.requestAnimationFrame = () => 1;
 window.cancelAnimationFrame = () => {};
-window.view = createAresView(document.getElementById('host'), { level:()=>-1, ready(){window.ready=true;}, error(){window.failed=true;} });
+window.view = createAresView(document.getElementById('host'), { level:()=>window.captureLevel ?? -1, ready(){window.ready=true;}, error(){window.failed=true;} });
 `;
 
 (async () => {
@@ -79,6 +80,9 @@ window.__capture = (state,seconds,phase='loop') => capturePerformance(state,seco
         atlas.width = size * columns;
         atlas.height = size * Math.ceil(frames / columns);
         const ctx = atlas.getContext('2d',{willReadFrequently:true});
+        const speech = clip === 'speaking' ? document.createElement('canvas') : null;
+        if (speech) { speech.width=atlas.width; speech.height=atlas.height; }
+        const speechCtx = speech?.getContext('2d',{willReadFrequently:true});
         const model = document.querySelector('#host canvas');
         const entryClip=entryFrames?window.__capture(clip,0,'entry').key:null;
         let visibleMin=size*size,visibleMax=0,edge=0;
@@ -86,11 +90,25 @@ window.__capture = (state,seconds,phase='loop') => capturePerformance(state,seco
         const entrance=entryFrames?document.createElement('canvas'):null;
         if(entrance)entrance.width=entrance.height=size;
         for (let frame = 0; frame < frames; frame++) {
-          if(frame<entryFrames)window.__capture(clip,frame*introDuration/entryFrames,'entry');
-          else window.__capture(clip,(frame-entryFrames)*loopDuration/loopFrames,'loop');
+          const phase=frame<entryFrames?'entry':'loop', time=phase==='entry'?frame*introDuration/entryFrames:(frame-entryFrames)*loopDuration/loopFrames;
+          window.captureLevel=speech?0:-1;
+          window.__capture(clip,time,phase);
           ctx.drawImage(model, (frame % columns) * size, Math.floor(frame / columns) * size, size, size);
           const x=(frame%columns)*size,y=Math.floor(frame/columns)*size;
           const pixels=ctx.getImageData(x,y,size,size).data;
+          if (speech) {
+            window.captureLevel=1;
+            window.__capture(clip,time,phase);
+            speechCtx.drawImage(model,x,y,size,size);
+            const opened=speechCtx.getImageData(x,y,size,size);
+            let changed=0;
+            for(let i=0;i<opened.data.length;i+=4){
+              if(pixels[i+3]!==255||opened.data[i+3]!==255||pixels[i]===opened.data[i]&&pixels[i+1]===opened.data[i+1]&&pixels[i+2]===opened.data[i+2]) opened.data[i+3]=0;
+              else changed++;
+            }
+            if(changed < 3 || changed > size*size*.05) throw Error(`Unregistered speech frame ${frame}: ${changed} changed pixels`);
+            speechCtx.putImageData(opened,x,y);
+          }
           let visible=0;
           for(let yy=0;yy<size;yy++)for(let xx=0;xx<size;xx++){
             const alpha=pixels[(yy*size+xx)*4+3];
@@ -102,13 +120,14 @@ window.__capture = (state,seconds,phase='loop') => capturePerformance(state,seco
           if(entrance&&frame===Math.floor(entryFrames*.4))entrance.getContext('2d').drawImage(model,0,0,size,size);
         }
         return {frames,entryFrames,loopFrames,entryDurationMs,loopDurationMs,durationMs:entryDurationMs+loopDurationMs,entryClip,loopClip,staticFrame,
-          visibleMin,visibleMax,edge,png:atlas.toDataURL('image/png').split(',')[1],proof:proof.toDataURL('image/png').split(',')[1],entrance:entrance?.toDataURL('image/png').split(',')[1]};
+          visibleMin,visibleMax,edge,png:atlas.toDataURL('image/png').split(',')[1],mouth:speech?.toDataURL('image/png').split(',')[1],proof:proof.toDataURL('image/png').split(',')[1],entrance:entrance?.toDataURL('image/png').split(',')[1]};
       }, { clip, size, columns, fps });
       assert.ok(result.visibleMin>size*size*.06,clip+' blank model capture');
       assert.ok(result.visibleMax<size*size*.85,clip+' model should retain transparent surroundings');
       assert.equal(result.edge,0,clip+' performance clipped the two-pixel safe margin');
       const file = `${clip}.png`;
       fs.writeFileSync(path.join(stage,file),Buffer.from(result.png,'base64'));
+      if(result.mouth)fs.writeFileSync(path.join(stage,'speaking-mouth.png'),Buffer.from(result.mouth,'base64'));
       fs.writeFileSync(path.join(previewDir,file),Buffer.from(result.proof,'base64'));
       if(result.entrance)fs.writeFileSync(path.join(previewDir,clip+'-entry.png'),Buffer.from(result.entrance,'base64'));
       const {frames,entryFrames,loopFrames,entryDurationMs,loopDurationMs,durationMs,entryClip,loopClip,staticFrame}=result;
@@ -137,7 +156,7 @@ window.__capture = (state,seconds,phase='loop') => capturePerformance(state,seco
       },{inputs,columns,title});
       fs.writeFileSync(path.join(testsDir,filename),Buffer.from(png,'base64'));
     }
-    if(!previewOnly) {
+    if(!previewOnly && !speechOnly) {
       const all=[...clips,...clips.filter(clip=>manifest.clips[clip].entryFrames).map(clip=>clip+'-entry')];
       await contactSheet(all,5,'desktop-animation-contact-sheet.png','ACTUAL 3D RENDERER • NATIVE DESKTOP PERFORMANCE LIBRARY');
       await contactSheet(['reading','building','planning','tool-finished','awaiting-approval-entry','turn-ended-entry'],3,'desktop-animation-highlights.png','ACTUAL 3D RENDERER • AUTHORED ACTIVITY AND REACTION POSES');
@@ -146,10 +165,16 @@ window.__capture = (state,seconds,phase='loop') => capturePerformance(state,seco
     // missing state. Validate every state first, publish the manifest last.
     fs.writeFileSync(path.join(stage,'manifest.json'),JSON.stringify(manifest,null,2)+'\n');
     if(previewOnly){console.log('Preview-only atlas directory: '+stage);return;}
-    for (const filename of [...clips.map(clip=>clip+'.png'),'manifest.json']) {
+    if (speechOnly) {
+      const current=JSON.parse(fs.readFileSync(path.join(out,'manifest.json'),'utf8'));
+      assert.equal(current.frameSize,size); assert.equal(current.columns,columns); assert.equal(current.fps,fps);
+      assert.deepEqual(current.clips.speaking,manifest.clips.speaking);
+    }
+    for (const filename of [...captureClips.map(clip=>clip+'.png'),'speaking-mouth.png',...(speechOnly?[]:['manifest.json'])]) {
       fs.copyFileSync(path.join(stage,filename),path.join(out,filename));
       fs.unlinkSync(path.join(stage,filename));
     }
+    if(speechOnly)fs.unlinkSync(path.join(stage,'manifest.json'));
     fs.rmdirSync(stage);
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

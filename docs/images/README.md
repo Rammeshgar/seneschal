@@ -5,6 +5,9 @@ Only public, privacy-safe product visuals and demos belong here. Reference them 
 Current assets:
 
 - `seneschal-workspace-night.svg` — earlier editable product illustration
-- `seneschal-workspace-night.png` — current, owner-provided interface screenshot used by the README
+- `seneschal-workspace-night.png` — Beta 31 Night Studio home screen with the in-app mascot, compact navigation and composer.
+- `seneschal-phone-chat.png` — Beta 31 compact Phone Access chat, using a synthetic conversation.
+- `seneschal-companion-atelier.png` — actual poses rendered from the shipped Blender-authored GLB; separate from the historical `seneschal-companion-v07.png`.
+- `seneschal-agent-board-night.png` — privacy-safe Agent Board demonstration.
 
-The PNG shows the welcome screen, city wallpaper, compact sidebars and Seneschal companion with an empty prompt. It contains no personal conversations or provider credentials. The SVG is separate historical artwork, not the source of the current PNG.
+The current screenshots use synthetic data and bundled application assets. No personal conversations, model credentials, pairing details or PC identifiers are included. The SVG is separate historical artwork, not the source of the current PNG.

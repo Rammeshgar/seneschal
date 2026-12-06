@@ -280,7 +280,7 @@
       compactSlot = document.createElement('div'); compactSlot.id = 'aresCompactSlot'; compactSlot.className = 'ares-compact-slot';
       document.querySelector?.('.conversation-content')?.prepend(compactSlot);
     }
-    const compactPreview = compact && !decisionPending && !settings.minimized && area.width <= 680 &&
+    const compactPreview = compact && !document.body?.classList?.contains('phone-chat') && !decisionPending && !settings.minimized && area.width <= 680 &&
       (root.visualViewport?.height || root.innerHeight) >= 640 && area.height >= 360;
     folded = !maximized && (settings.minimized || (compact && !compactPreview));
     const destination = maximized ? nodes.stage : docked ? slot : compact ? compactSlot : floatingHome;
@@ -521,12 +521,25 @@
       // full-screen stage with a clear way back to any pending decision.
       if (folded) { enterStage(); refresh(); nodes.maximize.focus({ preventScroll: true }); }
     }
-    function returnToChat() { leaveStage(); refresh(); if (!nodes.panel.hidden) nodes.maximize.focus({ preventScroll: true }); }
+    const phoneLauncher = document.getElementById('phoneMascotButton');
+    function returnToChat() {
+      leaveStage(); refresh();
+      if (phoneLauncher?.getClientRects?.().length) phoneLauncher.focus({ preventScroll: true });
+      else if (!nodes.panel.hidden) nodes.maximize.focus({ preventScroll: true });
+    }
+    phoneLauncher?.addEventListener('click', () => {
+      if (!enabled || failed) void show(true, loadScene);
+      reveal();
+      if (nodes.stage.open) nodes.maximize.focus({ preventScroll: true });
+    });
     nodes.drag.addEventListener('click',()=>{if(folded)restoreCompanion();else if(nodes.panel.classList.contains('ares-compact-preview')){enterStage();refresh();nodes.maximize.focus({preventScroll:true});}});
     nodes.toggle.addEventListener('click', () => { const next = !enabled; void show(next, loadScene); if (next) reveal(); });
     nodes.enabled.addEventListener('change', () => { void show(nodes.enabled.checked, loadScene); if (nodes.enabled.checked) reveal(); });
     nodes.retry.addEventListener('click', () => { void show(true, loadScene); reveal(); });
-    nodes.close.addEventListener('click', () => { void show(false, loadScene); nodes.toggle.focus({ preventScroll: true }); });
+    nodes.close.addEventListener('click', () => {
+      void show(false, loadScene);
+      (phoneLauncher?.getClientRects?.().length ? phoneLauncher : nodes.toggle).focus({ preventScroll: true });
+    });
     nodes.panel.addEventListener('keydown', event => {
       if (event.key !== 'Escape') return;
       event.stopPropagation(); if (nodes.layoutPanel.matches?.(':popover-open')) return;

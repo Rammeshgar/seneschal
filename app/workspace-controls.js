@@ -72,6 +72,12 @@
   function positionQuickMenu(){
     const panel=$('workspaceQuickPanel');if(!panel?.matches(':popover-open'))return;
     const rect=$('workspaceQuickButton').getBoundingClientRect(),width=panel.offsetWidth,height=panel.offsetHeight,margin=12;
+    if(doc.body.classList.contains('phone-chat')){
+      panel.style.left='';
+      panel.style.insetInlineStart='auto';panel.style.insetInlineEnd=margin+'px';panel.style.top=(rect.bottom+8)+'px';
+      panel.style.maxHeight=Math.max(68,root.innerHeight-rect.bottom-20)+'px';return;
+    }
+    panel.style.insetInlineStart='';panel.style.insetInlineEnd='';panel.style.maxHeight='';
     const left=clamp(rect.right-width,margin,Math.max(margin,root.innerWidth-width-margin)),preferred=rect.top-height-8,top=preferred>=margin?preferred:clamp(rect.bottom+8,margin,Math.max(margin,root.innerHeight-height-margin));
     panel.style.left=left+'px';panel.style.top=top+'px';
   }
@@ -96,14 +102,14 @@
     const storageKey='seneschal-chat-header-collapsed.v1';let collapsed=false;
     try{collapsed=root.localStorage.getItem(storageKey)==='1';}catch{}
     function render(){
-      header.classList.toggle('is-compact',collapsed);details.hidden=collapsed;
+      header.classList.toggle('is-compact',collapsed);details.hidden=collapsed&&!doc.body.classList.contains('phone-chat');
       button.setAttribute('aria-expanded',String(!collapsed));
       const label=collapsed?localized('Restore chat header','باز کردن سربرگ گفتگو'):localized('Minimize chat header','جمع کردن سربرگ گفتگو');
       button.setAttribute('aria-label',label);
       button.title=collapsed?localized('Restore the chat header and conversation actions.','سربرگ گفتگو و دکمه‌های گفتگو را باز کنید.'):localized('Minimize chat header; keep the conversation title, status and Stop control visible.','سربرگ گفتگو را جمع کنید؛ نام گفتگو، وضعیت و دکمهٔ توقف نمایان می‌مانند.');
     }
     button.addEventListener('click',()=>{collapsed=!collapsed;render();try{root.localStorage.setItem(storageKey,collapsed?'1':'0');}catch{}changed();});
-    root.addEventListener('seneschal:languagechange',render);render();
+    root.addEventListener('seneschal:languagechange',render);root.addEventListener('seneschal:phone-layout',render);render();
   }
   // This is a separate, user-enabled Windows window. Only recognized status,
   // motion preference, language and this page's transient focus are sent to
@@ -176,7 +182,9 @@
       const current=value||root.SeneschalAres?.statusSnapshot?.();
       const choice=root.SeneschalAres?.motionStyle?.();
       const style=['expressive','professional','minimal'].includes(choice)?choice:'expressive';
-      return {state:valid.has(current?.state)?current.state:'reconnecting',motion:style!=='minimal'&&!reduced.matches&&$('aresMotion')?.getAttribute('aria-pressed')!=='true',language:isPersian()?'fa':'en',style,workspaceFocused:Boolean(focused),clientId,focusVersion:++focusVersion};
+      const state=valid.has(current?.state)?current.state:'reconnecting';
+      const mouth=!departing&&state==='speaking'&&root.SeneschalNvidiaVoice?.desktopMouth?.();
+      return {state,motion:style!=='minimal'&&!reduced.matches&&$('aresMotion')?.getAttribute('aria-pressed')!=='true',language:isPersian()?'fa':'en',style,workspaceFocused:Boolean(focused),clientId,focusVersion:++focusVersion,...(mouth?{mouth}:{})};
     }
     function clearVisibilityCheck(){if(confirmationTimer!==null){root.clearTimeout(confirmationTimer);confirmationTimer=null;}}
     function checkVisibilityOnce(){
@@ -224,6 +232,7 @@
     const statusChanged=event=>{if(enabled||active||busy)void perform('update',event.detail);};
     for(const control of controls)control.addEventListener('click',()=>void toggle());
     root.addEventListener('seneschal:companion-status',statusChanged);
+    root.addEventListener('seneschal:companion-mouth',()=>{if(enabled||active)heartbeat();});
     root.addEventListener('seneschal:languagechange',()=>{render();if(enabled||active)heartbeat();});
     root.addEventListener('seneschal:companion-motion',()=>{if(enabled||active)heartbeat();});
     root.addEventListener('focus',heartbeat);

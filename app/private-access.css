@@ -64,3 +64,93 @@ body:has(> .remote-host-bar) > .app-shell { height: calc(100% - var(--remote-bar
 }
 @media (prefers-reduced-motion: reduce) { .remote-client :is(.sidebar, .inspector) { transition: none; } }
 @media (max-width: 480px) { .remote-host-bar { font-size: 11px; padding-inline: 8px; } .remote-host-bar span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } }
+
+.phone-workspace-utilities { display: none; }
+@media (max-width: 680px) {
+  body.phone-chat { --topbar: 50px; }
+  .phone-chat > .remote-host-bar { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; padding: 0 12px; background: var(--recessed); border-color: var(--line); color: var(--muted); }
+  .phone-chat > .remote-host-bar > span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .phone-chat .remote-host-bar button { min-height: 44px; padding: 0 4px; background: none; border: 0; color: var(--ink); }
+  .phone-chat .remote-host-bar #themeSwitch { min-width: 64px; gap: 5px; }
+  .phone-chat .remote-host-bar #themeSwitch .theme-track { flex: 0 0 43px; }
+  .phone-chat .remote-host-bar #themeLabel { min-width: 0; text-align: center; }
+  .phone-chat .remote-host-bar strong { color: var(--ink); font-weight: 600; }
+  .phone-chat .app-shell { gap: 0; padding: 0; }
+  .phone-chat .topbar { grid-template-columns: 44px 44px minmax(0, 1fr) 44px auto; gap: 4px; padding: 0 8px; border-width: 0 0 1px; border-radius: 0; box-shadow: none; }
+  .phone-chat .topbar :is(.brand-mark, .top-actions, #fastModeButton) { display: none; }
+  .phone-chat .topbar #homeButton { display: grid; place-items: center; padding: 0; color: var(--muted); }
+  .phone-chat .topbar #openInspectorButton { grid-column: 4; position: static; display: grid; place-items: center; min-width: 44px; height: 44px; padding: 0; background: none; border-color: transparent; box-shadow: none; }
+  .phone-chat .topbar #openInspectorButton :is(.context-indicator, .context-label) { display: none; }
+  .phone-chat .topbar > .remote-navigation-toggle { border-color: transparent; background: none; }
+  .phone-chat #modelPicker { width: 100%; }
+  .phone-chat .model-picker-button { min-height: 44px; background: transparent; }
+  .phone-chat #workspaceQuickButton { grid-column: 5; min-width: 44px; min-height: 44px; padding: 0 8px; border-color: transparent; background: none; }
+  .phone-chat #workspaceQuickButton > span { display: inline; font: 650 12px/1.2 var(--sans); }
+  .phone-chat .workspace { border: 0; border-radius: 0; }
+
+  .phone-chat .conversation-panel > #sessionHeader { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; padding: 6px 12px; min-height: 0; border-block-end: 1px solid var(--line); }
+  .phone-chat #sessionHeader[hidden] { display: none; }
+  .phone-chat #sessionHeader > div:first-child { display: grid; grid-template-columns: minmax(0, max-content) auto; align-content: center; align-items: center; justify-content: start; gap: 2px 6px; min-width: 0; min-height: 44px; }
+  .phone-chat #projectEyebrow { grid-row: 1; display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font: 600 11px/1.25 var(--sans); text-transform: none; letter-spacing: 0; }
+  .phone-chat #sessionHeader #sessionTitle { grid-row: 2; grid-column: 1 / -1; margin: 0; min-width: 0; max-width: none; font-size: 19px; line-height: 1.18; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .phone-chat #sessionHeader #sessionStatus { grid-row: 1; grid-column: 2; min-width: 0; padding: 0; color: var(--muted); background: transparent; border: 0; text-transform: none; font: 600 10px/1.25 var(--sans); }
+  .phone-chat .conversation-panel > #sessionHeader > .session-actions { display: flex; align-items: center; gap: 3px; width: auto; overflow: visible; }
+  .phone-chat #sessionHeaderToggle { display: none !important; }
+  .phone-chat #sessionHeader .session-access-button { max-inline-size: 105px; padding: 4px 6px; border-color: transparent; background: none; font-size: 12px; }
+  .phone-chat .session-access-button strong { font-size: 10px; }
+  .phone-chat .phone-conversation-more { display: grid; place-items: center; width: 44px; height: 44px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); cursor: pointer; }
+  .phone-chat .phone-conversation-more:is(:hover, :focus-visible), .phone-chat #workspaceQuickButton:is(:hover,:focus-visible) { background: var(--raised); color: var(--ink); }
+  .phone-chat .phone-conversation-panel:popover-open { position: fixed; inset: calc(var(--remote-bar-height) + var(--remote-status-height, 0px) + 56px) 8px auto auto; width: min(292px, calc(100vw - 16px)); max-height: min(400px, calc(100dvh - var(--remote-bar-height) - var(--remote-status-height, 0px) - 70px)); margin: 0; padding: 8px; overflow: auto; overscroll-behavior: contain; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--raised); color: var(--ink); box-shadow: var(--shadow); }
+  html[dir="rtl"] .phone-chat .phone-conversation-panel { left: 8px; right: auto; }
+  .phone-chat .phone-conversation-panel header { display: flex; align-items: center; justify-content: space-between; gap: 8px; border-block-end: 1px solid var(--line); padding-inline-start: 9px; }
+  .phone-chat .phone-conversation-panel h2 { font: 700 16px/1.3 var(--sans); margin: 0; }
+  .phone-chat .phone-conversation-panel header button { min-width: 44px; min-height: 44px; }
+  .phone-chat .phone-conversation-panel #sessionHeaderDetails { display: grid; gap: 0; max-width: none; overflow: visible; padding: 0; }
+  .phone-chat .phone-conversation-panel #sessionHeaderDetails button[hidden] { display: none !important; }
+  .phone-chat #phoneConversationActions button { display: flex; align-items: center; justify-content: flex-start; gap: 8px; width: 100%; height: auto; min-height: 44px; padding: 5px 9px; text-align: start; background: transparent; border-color: transparent; color: var(--ink); font: 600 13px/1.35 var(--sans); cursor: pointer; }
+  .phone-chat #phoneConversationActions button:is(:hover, :focus-visible) { background: var(--recessed); }
+  .phone-chat #phoneConversationActions button.danger-button { color: var(--danger); }
+  .phone-chat .phone-action-label { min-width: 0; }
+
+  .phone-chat #phoneLatestSlot .resume-follow { position: static; float: none; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; margin: 0; color: var(--muted); background: transparent; border-color: transparent; box-shadow: none; }
+  .phone-chat #phoneLatestSlot .resume-follow span { display: none; }
+  .phone-chat :is(#homeButton, #openInspectorButton, #resumeFollowButton):is(:hover, :focus-visible) { color: var(--ink); background: var(--raised); }
+  .phone-chat :is(#homeButton, #resumeFollowButton):focus-visible { outline: 2px solid var(--forest); outline-offset: -2px; }
+  .phone-chat .conversation-bottom { width: calc(100% - 16px); gap: 6px; padding-block: 4px 8px; }
+  .phone-chat .conversation-bottom > .composer { padding: 6px 8px; border-radius: 14px; box-shadow: none; }
+  .phone-chat .composer:not(.minimized) .composer-topline { display: none; }
+  .phone-chat .composer.minimized .composer-topline { justify-content: space-between; }
+  .phone-chat .composer-top-actions #abortButton:disabled { display: none; }
+  .phone-chat .composer-top-actions #abortButton { min-width: 44px; min-height: 44px; color: var(--danger); }
+  .phone-chat .composer-footer { flex-wrap: nowrap; gap: 2px; padding-block-start: 2px; border: 0; }
+  .phone-chat .composer-footer .send-group { min-width: 0; margin-inline-start: auto; margin-inline-end: 0; flex-wrap: nowrap; gap: 3px; }
+  .phone-chat .composer-footer :is(#attachFilesButton,#phoneMascotButton,#voiceMenuButton,#composerOptionsSummary) { min-width: 44px; min-height: 44px; border-color: transparent; background: none; }
+  .phone-chat .composer-footer #phoneMascotButton { display: inline-grid; place-items: center; flex: none; padding: 0; }
+  .phone-chat #phoneMascotButton:focus-visible { outline: 2px solid var(--forest); outline-offset: -2px; }
+  .phone-chat .composer-footer #composerOptionsSummary { font: 650 12px/1.3 var(--sans); padding-inline: 6px; }
+  .phone-chat .composer-footer #composerOptionsSummary > span[aria-hidden] { display: none; }
+  .phone-chat #voiceMenuButton .voice-chevron { display: none; }
+  .phone-chat #voiceMenuButton .phone-voice-icon { stroke-width: 1.7; }
+  .phone-chat .composer-voice-group { border: 0; background: none; }
+  .phone-chat .composer-voice-group:has(#voiceButton:not([data-active="none"])) #voiceMenuButton { color: var(--ochre); }
+  .phone-chat .composer-footer :is(#voiceButton,#composerSpeakerButton,#aresToggle,#taskReferenceShortcut) { display: none !important; }
+  .phone-chat #promptInput { min-height: 48px; margin: 0; padding: 8px 7px; border: 0; border-radius: 8px; background: transparent; font-size: 16px; }
+  .phone-chat #promptInput:focus-visible { outline: 2px solid var(--forest); outline-offset: -2px; }
+  .phone-chat #composerStopButton { padding-inline: 8px; }
+  .phone-chat #composerOptionsPanel #composerSizeButton { min-height: 44px; width: 100%; }
+  .phone-chat .phone-workspace-utilities { display: grid; gap: 3px; grid-template-columns: repeat(2, minmax(0, 1fr)); margin-block-start: 7px; padding-block-start: 7px; border-block-start: 1px solid var(--line); }
+  .phone-chat .phone-workspace-utilities button { padding: 4px; font: 600 12px/1.35 var(--sans); }
+  .phone-chat .phone-workspace-utilities button[aria-pressed="true"] { color: var(--forest); border-color: var(--forest-deep); }
+  .phone-chat .workspace-quick-panel > .chat-agent-activity { max-height: min(172px, 30dvh); padding: 4px; }
+  .phone-chat .workspace-quick-panel > .chat-agent-activity > summary { min-height: 44px; align-content: center; }
+}
+@media (max-width: 350px) {
+  .phone-chat #workspaceQuickButton > span { display: none; }
+  .phone-chat #composerStopButton { width: 44px; }
+  .phone-chat #composerStopButton span { display: none; }
+}
+@media (max-width: 680px) and (max-height: 500px) {
+  .phone-chat #aresCompactSlot { display: none; }
+  .phone-chat #promptInput { min-height: 44px; max-height: 56px; padding-block: 6px; }
+  .phone-chat .conversation-bottom { padding-block-start: 2px; gap: 4px; }
+}

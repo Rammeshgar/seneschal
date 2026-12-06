@@ -61,9 +61,28 @@
     finally { clearTimeout(timer); }
   }
   function stopCapture() { currentCapture?.cancel(); currentCapture = null; }
+  let desktopMouth = null;
+  function publishDesktopMouth(value) {
+    if (desktopMouth === value) return;
+    desktopMouth = value;
+    if (root.Event && root.dispatchEvent) root.dispatchEvent(new root.Event('seneschal:companion-mouth'));
+  }
+  function playbackLevels(buffer) {
+    if (typeof buffer.getChannelData !== 'function' || !Number.isFinite(buffer.sampleRate) || buffer.sampleRate < 8000) return '';
+    const data = buffer.getChannelData(0), step = Math.round(buffer.sampleRate / 10);
+    let levels = '';
+    for (let start = 0; start < Math.min(data.length, step * 1200); start += step) {
+      let energy = 0, count = 0;
+      for (let i = start; i < Math.min(start + step, data.length); i += 4) { energy += data[i] * data[i]; count++; }
+      const rms = Math.sqrt(energy / count);
+      levels += Math.round((rms < .006 ? 0 : Math.min(1, Math.sqrt(rms) * 2.8)) * 15).toString(16);
+    }
+    return levels;
+  }
   function cancelSpeech() {
     speechEpoch++; speechRequest?.abort(); speechRequest = null;
     independentSpeechActive = false;
+    publishDesktopMouth(null);
     root.SeneschalAres?.setAnalyser(null);
     const node = playback; playback = null;
     if (node) { node.onended = null; try { node.stop(); node.disconnect(); } catch {} }
@@ -127,8 +146,12 @@
       playbackAnalyser = analyser;
       if (analyser) { analyser.fftSize = 256; playback.connect(analyser); analyser.connect(audio.destination); root.SeneschalAres.setAnalyser(analyser); }
       else playback.connect(audio.destination);
-      const node = playback; node.onended = () => { if (playback === node) { playback = null; playbackAnalyser = null; root.SeneschalAres?.setAnalyser(null); } node.disconnect(); analyser?.disconnect(); if (turn === epoch && speechTurn === speechEpoch) { independentSpeechActive = false; onEnd(); } };
-      onState('Speaking'); node.start();
+      const node = playback; node.onended = () => { if (playback === node) { playback = null; playbackAnalyser = null; root.SeneschalAres?.setAnalyser(null); publishDesktopMouth(null); } node.disconnect(); analyser?.disconnect(); if (turn === epoch && speechTurn === speechEpoch) { independentSpeechActive = false; onEnd(); } };
+      const local = root.location?.protocol === 'http:' && root.location?.hostname === '127.0.0.1';
+      const levels = local ? playbackLevels(decoded) : '';
+      node.start();
+      publishDesktopMouth(levels ? { startedAt: Date.now(), levels } : null);
+      onState('Speaking');
     } catch (error) { if (turn === epoch && speechTurn === speechEpoch) { independentSpeechActive = false; onError(error); } }
   }
   const speak = (text, handlers) => speakWithMode(text, handlers, 'talk');
@@ -154,5 +177,5 @@
       finally { render(); }
     });
   }
-  root.SeneschalNvidiaVoice = { init, selected, ready, readyTyped, readyApproval, listen, speak, speakTyped, speakApproval, stop, cancelSpeech, preparePlayback, prepareTypedPlayback, prepareApprovalPlayback, checkTypedConfiguration, wave };
+  root.SeneschalNvidiaVoice = { init, selected, ready, readyTyped, readyApproval, listen, speak, speakTyped, speakApproval, stop, cancelSpeech, preparePlayback, prepareTypedPlayback, prepareApprovalPlayback, checkTypedConfiguration, wave, desktopMouth: () => desktopMouth };
 })(window);

@@ -47,13 +47,16 @@ const cases = [["desktop", 1365, 900, false], ["phone", 390, 844, false], ["smal
         assert.equal(await page.locator("#sessionHeaderDetails").isVisible(), false);
         const result = await page.evaluate(() => {
           const box = id => { const r = document.getElementById(id).getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height }; };
-          return { header: box("sessionHeader"), title: box("sessionTitle"), status: box("sessionStatus"), stop: box("abortButton"), toggle: box("sessionHeaderToggle"), message: box("messageScroll"), viewport: innerWidth, pageWidth: document.documentElement.scrollWidth };
+          return { header: box("sessionHeader"), title: box("sessionTitle"), status: box("sessionStatus"), access: box("sessionAccessButton"), stop: box("abortButton"), toggle: box("sessionHeaderToggle"), message: box("messageScroll"), viewport: innerWidth, pageWidth: document.documentElement.scrollWidth };
         });
-        const { header, title, status, stop, toggle: restore, message } = result;
+        const { header, title, status, access, stop, toggle: restore, message } = result;
         const overlaps = (a, b) => a.left < b.right - 1 && a.right > b.left + 1 && a.top < b.bottom - 1 && a.bottom > b.top + 1;
         const inside = item => item.width > 0 && item.height > 0 && item.left >= header.left - 1 && item.right <= header.right + 1 && item.top >= header.top - 1 && item.bottom <= header.bottom + 1;
-        for (const item of [title, status, stop, restore]) assert.ok(inside(item), `${label}: retained item stays inside header ${JSON.stringify(result)}`);
-        for (const [a, b] of [[title, status], [title, stop], [title, restore], [status, stop], [status, restore], [stop, restore]]) assert.ok(!overlaps(a, b), `${label}: retained controls do not overlap ${JSON.stringify(result)}`);
+        const retained = [title, status, access, stop, restore];
+        for (const [i, item] of retained.entries()) {
+          assert.ok(inside(item), `${label}: retained item stays inside header ${JSON.stringify(result)}`);
+          assert.ok(!retained.slice(i + 1).some(other => overlaps(item, other)), `${label}: retained controls do not overlap ${JSON.stringify(result)}`);
+        }
         assert.ok(header.height <= expanded.height, `${label}: compact header does not take more space than expanded`);
         assert.ok(message.top >= header.bottom - 1, `${label}: messages remain below header`);
         assert.ok(result.pageWidth <= result.viewport + 1, `${label}: page has no horizontal overflow`);

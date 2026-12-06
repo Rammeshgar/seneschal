@@ -30,7 +30,7 @@ test('remote allowlist denies the native control, and the host requires exact sa
   const server = fs.readFileSync(path.join(root,'server.js'),'utf8');
   const route=server.slice(server.indexOf("if (pathname === '/workspace/desktop-companion')"),server.indexOf("if (pathname === '/workspace/project-desk/agenttrail')"));
   assert.match(route,/localPreferenceBoundary\(request, publicPort\)/);
-  assert.match(route,/readMemoryJson\(request, 1024\)/);
+  assert.match(route,/readMemoryJson\(request, 2048\)/);
   assert.match(route,/request.method !== 'POST'/);
 });
 
@@ -61,6 +61,19 @@ const off = {supported:true,active:false,enabled:false,restorePending:false,visi
 const running = visible=>({supported:true,active:true,enabled:true,restorePending:false,visible});
 const unavailable = {supported:true,active:false,enabled:true,restorePending:false,visible:null};
 const pendingRestore = {supported:true,active:false,enabled:true,restorePending:true,visible:null};
+
+test('only a current bounded speech envelope accompanies the speaking state', async t => {
+  const f = fixture(t), mouth = { startedAt: Date.now(), levels: '0c50' };
+  assert.throws(() => parseCommand({ action: 'update', state: 'idle', mouth }));
+  for (const invalid of [{ ...mouth, levels: 'b'.repeat(1201) }, { ...mouth, levels: 'not speech' }, { ...mouth, text: 'reply' }, { ...mouth, startedAt: Infinity }]) {
+    assert.throws(() => parseCommand({ action: 'update', state: 'speaking', mouth: invalid }));
+  }
+  await f.controller.act({ action: 'start', state: 'speaking', mouth });
+  assert.deepEqual(f.snapshot().mouth, mouth);
+  f.advance(3000);
+  await f.controller.act({ action: 'update', state: 'speaking', mouth });
+  assert.equal(f.snapshot().mouth, undefined);
+});
 
 test('status/update do not start a helper; an explicit start waits for readiness, has no shell or session data, and updates one lease', async t => {
   const f=fixture(t);

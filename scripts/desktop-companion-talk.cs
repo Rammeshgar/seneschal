@@ -168,6 +168,8 @@ public sealed class SeneschalDesktopSpeechPlayback : IDisposable {
     private MemoryStream stream;
     private Stopwatch timer;
     private int durationMs;
+    private double[] waveLevels;
+    private volatile int visemeOpening;
     private volatile bool finished;
     private volatile bool failed;
     private bool disposed;
@@ -180,14 +182,20 @@ public sealed class SeneschalDesktopSpeechPlayback : IDisposable {
             var voice=playback.synth.GetInstalledVoices().FirstOrDefault(v=>v.Enabled && v.VoiceInfo.Culture.TwoLetterISOLanguageName.Equals(language,StringComparison.OrdinalIgnoreCase));
             if (voice==null) throw new InvalidOperationException("Windows speech output unavailable for this language.");
             playback.synth.SelectVoice(voice.VoiceInfo.Name); playback.synth.SetOutputToDefaultAudioDevice();
+            playback.synth.VisemeReached += (s,e) => {
+                // SAPI visemes 0 (silence) and 21 (p/b/m) close the mouth.
+                playback.visemeOpening=e.Viseme==0 || e.Viseme==21 ? 0 : e.Viseme<=3 ? 100 : e.Viseme<=9 ? 72 : 40;
+            };
             playback.synth.SpeakCompleted += (s,e) => { playback.failed=e.Error!=null; playback.finished=true; };
             playback.synth.SpeakAsync(text); playback.timer=Stopwatch.StartNew(); playback.durationMs=120000; return playback;
         } catch { playback.Dispose(); throw; }
     }
     public static SeneschalDesktopSpeechPlayback Wave(byte[] bytes) {
-        int duration=WaveDuration(bytes);
+        int dataOffset, dataLength, bytesPerSecond, frameSize;
+        int duration=ReadWave(bytes,out dataOffset,out dataLength,out bytesPerSecond,out frameSize);
         var playback=new SeneschalDesktopSpeechPlayback();
         try {
+            playback.waveLevels=MeasureLevels(bytes,dataOffset,dataLength,bytesPerSecond,frameSize);
             playback.stream=new MemoryStream(bytes,false); playback.player=new SoundPlayer(playback.stream); playback.player.Load();
             playback.player.Play(); playback.timer=Stopwatch.StartNew(); playback.durationMs=duration; return playback;
         } catch { playback.Dispose(); throw; }
@@ -195,8 +203,12 @@ public sealed class SeneschalDesktopSpeechPlayback : IDisposable {
     // Validate a bounded PCM RIFF payload before SoundPlayer reads it. No path,
     // compressed codec, external URI or unexpected chunk size is accepted.
     public static int WaveDuration(byte[] b) {
+        int offset, length, rate, size;
+        return ReadWave(b,out offset,out length,out rate,out size);
+    }
+    private static int ReadWave(byte[] b,out int dataOffset,out int dataLength,out int bytesPerSecond,out int frameSize) {
         if (b==null || b.Length<44 || b.Length>8*1024*1024 || BitConverter.ToUInt32(b,0)!=0x46464952 || BitConverter.ToUInt32(b,8)!=0x45564157 || BitConverter.ToUInt32(b,4)!=b.Length-8) throw new InvalidOperationException("Invalid WAV audio.");
-        bool format=false; uint rate=0, payload=0;
+        bool format=false; uint rate=0, payload=0; dataOffset=0; frameSize=0;
         for(int p=12;p<=b.Length-8;) {
             uint id=BitConverter.ToUInt32(b,p), size=BitConverter.ToUInt32(b,p+4); int begin=p+8;
             if(size>(uint)(b.Length-begin)) throw new InvalidOperationException("Invalid WAV audio.");
@@ -205,14 +217,42 @@ public sealed class SeneschalDesktopSpeechPlayback : IDisposable {
                 ushort encoding=BitConverter.ToUInt16(b,begin), channels=BitConverter.ToUInt16(b,begin+2), align=BitConverter.ToUInt16(b,begin+12), bits=BitConverter.ToUInt16(b,begin+14);
                 uint samples=BitConverter.ToUInt32(b,begin+4), avg=BitConverter.ToUInt32(b,begin+8);
                 if(encoding!=1 || channels<1 || channels>2 || bits!=16 || samples<8000 || samples>48000 || align!=channels*2 || avg!=samples*align) throw new InvalidOperationException("Unsupported WAV format.");
-                rate=avg; format=true;
-            } else if(id==0x61746164) { if(payload!=0 || size==0 || size%2!=0) throw new InvalidOperationException("Invalid WAV payload."); payload=size; }
+                rate=avg; frameSize=align; format=true;
+            } else if(id==0x61746164) { if(payload!=0 || size==0 || size%2!=0) throw new InvalidOperationException("Invalid WAV payload."); payload=size; dataOffset=begin; }
             long next=(long)begin+size+(size&1);
             if(next>b.Length) throw new InvalidOperationException("Invalid WAV length."); p=(int)next;
         }
-        if(!format || payload==0 || rate==0) throw new InvalidOperationException("Incomplete WAV.");
+        if(!format || payload==0 || rate==0 || payload%frameSize!=0) throw new InvalidOperationException("Incomplete WAV.");
+        dataLength=(int)payload; bytesPerSecond=(int)rate;
         long ms=(1000L*payload+rate-1)/rate;
         if(ms<=0 || ms>120000) throw new InvalidOperationException("WAV reply too long."); return (int)ms+150;
+    }
+    private static double[] MeasureLevels(byte[] bytes,int offset,int length,int rate,int frameSize) {
+        int step=Math.Max(frameSize,rate/25/frameSize*frameSize);
+        var result=new double[(length+step-1)/step];
+        for(int i=0;i<result.Length;i++) {
+            double energy=0; int count=0;
+            for(int p=i*step;p<Math.Min(length,(i+1)*step);p+=2) {
+                double value=BitConverter.ToInt16(bytes,offset+p)/32768.0;
+                energy+=value*value; count++;
+            }
+            double rms=Math.Sqrt(energy/count);
+            result[i]=rms<.006?0:Math.Min(1,Math.Sqrt(rms)*2.8);
+        }
+        return result;
+    }
+    public static double[] WaveMotion(byte[] bytes) {
+        int offset,length,rate,size;
+        ReadWave(bytes,out offset,out length,out rate,out size);
+        return MeasureLevels(bytes,offset,length,rate,size);
+    }
+    public double MouthLevel {
+        get {
+            if(disposed || finished || timer==null)return 0;
+            if(waveLevels==null)return visemeOpening/100.0;
+            long frame=timer.ElapsedMilliseconds/40;
+            return frame<waveLevels.Length?waveLevels[frame]:0;
+        }
     }
     public bool Poll() {
         if (disposed || finished) return true;
@@ -225,5 +265,6 @@ public sealed class SeneschalDesktopSpeechPlayback : IDisposable {
         if(synth!=null) {try{synth.SpeakAsyncCancelAll();}catch{} try{synth.Dispose();}catch{} synth=null;}
         if(player!=null) {try{player.Stop();}catch{} try{player.Dispose();}catch{} player=null;}
         if(stream!=null) {stream.Dispose();stream=null;}
+        waveLevels=null; visemeOpening=0;
     }
 }

@@ -33,9 +33,11 @@ function verifyNativeLoopTiming() {
     $tokens=$null; $errors=$null
     $ast=[System.Management.Automation.Language.Parser]::ParseFile('${script}',[ref]$tokens,[ref]$errors)
     if ($errors.Count) { throw 'Native script did not parse.' }
-    $definition=$ast.Find({param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Render-Frame'},$true)
-    if ($null -eq $definition) { throw 'Native timing function missing.' }
-    . ([ScriptBlock]::Create($definition.Extent.Text))
+    foreach($name in @('Get-ClipFrame','Get-MouthLevel','Render-Frame')) {
+      $definition=$ast.Find({param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name},$true)
+      if ($null -eq $definition) { throw "Native function missing: $name" }
+      . ([ScriptBlock]::Create($definition.Extent.Text))
+    }
     $script:image=[pscustomobject]@{Source=-1}
     $script:clock=[pscustomobject]@{ElapsedMilliseconds=0L}
     $script:animationTimer=[pscustomobject]@{Stopped=$false}
@@ -79,6 +81,13 @@ function verifyNativeLoopTiming() {
     # An entry-only asset finishes at a static pose and stops its timer.
     Set-Clip 'error' 20 1000 0 0 8
     Assert-Frame 999 19; Assert-Frame 1000 8 $true
+    $script:transitionImage=[pscustomobject]@{Source=-1}
+    $script:motion=$true; $script:shown=$true
+    $script:previousClip=@{name='idle';frames=@(0..59);elapsed=500;entryFrames=0;entryMs=0;loopFrames=60;loopMs=3000;still=15}
+    Assert-Frame 150 3
+    if ($script:transitionImage.Source -ne 13) { throw 'Outgoing idle clip did not advance during the transition.' }
+    $script:browserMouth=@{startedAt=1000L;levels='0f0'}
+    if ((Get-MouthLevel 1000 0) -ne 0 -or (Get-MouthLevel 1100 0) -ne 1 -or (Get-MouthLevel 1150 0) -ne 0.5 -or (Get-MouthLevel 1400 0) -ne 0) { throw 'Unexpected desktop speech envelope.' }
     @{nativeTimingChecks=$script:checks}|ConvertTo-Json -Compress
   `],{encoding:'utf8',windowsHide:true,timeout:20000}));
 }
@@ -392,7 +401,7 @@ async function waitVisibility(visible) {
     const input=verifyNativeInput(); assert.equal(input.nativeInputChecks,14);
     if(process.argv.includes('--input-only')) { console.log(JSON.stringify(input)); return; }
     const timing=verifyNativeLoopTiming();
-    assert.equal(timing.nativeTimingChecks,25);
+    assert.equal(timing.nativeTimingChecks,26);
     if(process.argv.includes('--timing-only')) { console.log(JSON.stringify(timing)); return; }
     assert.equal((await controller.act({action:'status'})).active,false);
     const presence={clientId:'nativeFixturePage01',workspaceFocused:true};

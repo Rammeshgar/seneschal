@@ -22,12 +22,13 @@ const navigationCooldown = 1800;
 const navigationPollInterval = 300;
 const navigationLimit = 160;
 const navigationLaunchTimeout = 4000;
+const workspaceLaunchTimeout = 8800;
 const navigationResults = new Set(['requested', 'not-visible', 'rate-limited', 'approval-changed', 'launch-failed', 'stale']);
 
 function parseCommand(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value) || !actions.has(value.action)) throw problem('Invalid desktop companion action.');
   const { action } = value;
-  const fields = ['start','resume','update'].includes(action) ? ['action', 'state', 'motion', 'language', 'style', 'workspaceFocused', 'clientId', 'focusVersion'] : ['action'];
+  const fields = ['start','resume','update'].includes(action) ? ['action', 'state', 'motion', 'language', 'style', 'workspaceFocused', 'clientId', 'focusVersion', 'mouth'] : ['action'];
   if (Object.keys(value).some(key => !fields.includes(key))) throw problem('The desktop companion accepts only fixed display status.');
   if (fields.length === 1) return { action };
   if (!stateSet.has(value.state) || (value.motion !== undefined && typeof value.motion !== 'boolean') || (value.language !== undefined && !['en', 'fa'].includes(value.language)) || (value.style !== undefined && !styles.has(value.style))) throw problem('Invalid desktop companion display status.');
@@ -38,6 +39,12 @@ function parseCommand(value) {
   if (value.workspaceFocused !== undefined) display.workspaceFocused = value.workspaceFocused;
   if (value.clientId !== undefined) display.clientId = value.clientId;
   if (value.focusVersion !== undefined) display.focusVersion = value.focusVersion;
+  if (value.mouth !== undefined) {
+    const mouth = value.mouth;
+    if (display.state !== 'speaking' || !mouth || Object.keys(mouth).length !== 2 || !Number.isSafeInteger(mouth.startedAt) || mouth.startedAt <= 0 ||
+        typeof mouth.levels !== 'string' || !/^[0-9a-f]{1,1200}$/.test(mouth.levels)) throw problem('Invalid desktop speech motion.');
+    display.mouth = { startedAt: mouth.startedAt, levels: mouth.levels };
+  }
   return display;
 }
 
@@ -231,7 +238,7 @@ function createDesktopCompanion({ root, dataDirectory, platform = process.platfo
       // launch request. Neither acknowledgement claims a visible browser.
       if (result === undefined || result === true) return finish('requested');
       if (result === false) return finish('launch-failed');
-      deadline = setTimeout(() => finish('launch-failed'), navigationLaunchTimeout);
+      deadline = setTimeout(() => finish('launch-failed'), record.intent === 'workspace' ? workspaceLaunchTimeout : navigationLaunchTimeout);
       deadline.unref();
       Promise.resolve(result).then(value => finish(value === true ? 'requested' : 'launch-failed'), () => finish('launch-failed'));
     } catch { finish('launch-failed'); }
@@ -314,6 +321,7 @@ function createDesktopCompanion({ root, dataDirectory, platform = process.platfo
       current.focusChangedAt = Date.now();
     }
     const snapshot = { version: 1, state: display.state, motion: display.motion, language: display.language, style: display.style, workspaceFocused, issuedAt: now() };
+    if (display.mouth && display.mouth.startedAt <= snapshot.issuedAt + 2000 && snapshot.issuedAt - display.mouth.startedAt < display.mouth.levels.length * 100 + 1000) snapshot.mouth = display.mouth;
     fs.writeFileSync(current.pendingFile, JSON.stringify(snapshot), { encoding: 'utf8', mode: 0o600 });
     fs.renameSync(current.pendingFile, current.statusFile);
     current.lastSnapshot = snapshot;

@@ -2605,7 +2605,7 @@
     const session = selectedSession();
     els.sessionHeader.hidden = !session;
     $("#sendSessionToBoardButton").disabled = !session;
-    if (!session) { els.composerStop.hidden = true; els.send.hidden = false; return; }
+    if (!session) { els.abortButton.disabled = true; els.composerStop.hidden = true; els.send.hidden = false; return; }
     els.sessionTitle.textContent = session.title || "Untitled session";
     els.projectEyebrow.textContent = sessionProject(session) === session.directory ? projectLabel(session.directory).toUpperCase() : `${projectLabel(sessionProject(session))} · tools: ${session.directory}`;
     const status = sessionStatus(session.id);
@@ -2646,10 +2646,14 @@
     return `<details class="tool-part ${escapeHTML(status)}" data-tool-key="${escapeHTML(key)}" data-tool-name="${escapeHTML(toolName)}"${expanded ? " open" : ""}><summary class="tool-summary"><strong>${escapeHTML(part.tool || "tool")}</strong><span class="tool-status">${escapeHTML(status)}</span><span class="tool-chevron" aria-hidden="true">⌄</span></summary><div class="tool-detail-title">${escapeHTML(title)}</div>${output ? `<pre tabindex="0" aria-label="${escapeHTML(part.tool || "Tool")} output">${escapeHTML(output)}</pre>` : ""}</details>`;
   }
 
-  function renderPart(part) {
+  function renderPart(part, fallbackKey = "summary") {
     if (!part) return "";
     if (part.type === "text") return formatText(part.text || "");
-    if (part.type === "reasoning") return `<details class="reasoning-part" open><summary>Model thinking summary</summary><div>${formatText(part.text || "")}</div></details>`;
+    if (part.type === "reasoning") {
+      const key = `reasoning:${part.id || fallbackKey}`;
+      const expanded = state.toolDetails?.get(key) === true;
+      return `<details class="reasoning-part" data-tool-key="${escapeHTML(key)}"${expanded ? " open" : ""}><summary>Model thinking summary</summary><div>${formatText(part.text || "")}</div></details>`;
+    }
     if (part.type === "tool") return renderTool(part);
     if (part.type === "file") return renderAttachment(part);
     if (part.type === "patch") return `<div class="patch-part">Changed ${part.files?.length || 0} file${part.files?.length === 1 ? "" : "s"}: ${escapeHTML((part.files || []).join(", "))}</div>`;
@@ -2776,7 +2780,7 @@
     state.toolDetails ||= new Map();
     const media = matchMedia("(max-width: 680px)");
     els.messageList.addEventListener("click", event => {
-      const summary = event.target.closest(".tool-summary");
+      const summary = event.target.closest("details[data-tool-key] > summary");
       if (!summary || !els.messageList.contains(summary)) return;
       const tool = summary.parentElement;
       state.toolDetails.set(tool.dataset.toolKey, !tool.open);
@@ -2829,7 +2833,7 @@
       const info = message.info || {};
       const role = info.role === "user" ? "user" : "assistant";
       const providerError = info.error?.data?.message || info.error?.message || "";
-      const parts = (message.parts || []).map(renderPart).filter(Boolean).join("") || (providerError ? `<div class="provider-error-message"><strong>Provider error</strong><span>${escapeHTML(providerError)}</span></div>` : "");
+      const parts = (message.parts || []).map((part, index) => renderPart(part, `${info.id || "message"}:${index}`)).filter(Boolean).join("") || (providerError ? `<div class="provider-error-message"><strong>Provider error</strong><span>${escapeHTML(providerError)}</span></div>` : "");
       if (!parts) return "";
       const label = role === "user" ? "You" : `Seneschal · ${info.modelID || agentDisplayName(info.agent || state.selectedAgent)}`;
       const avatar = role === "user" ? "YOU" : "DS";
@@ -2846,7 +2850,18 @@
     }).join("");
     const busy = sessionStatus(session.id) === "busy";
     const liveActivity = busy ? escapeHTML(liveActivityText()) : "";
+    const focusedDisclosure = document.activeElement?.closest("details[data-tool-key]");
+    const focusedKey = els.messageList.contains(focusedDisclosure) ? focusedDisclosure.dataset.toolKey : "";
+    const focusedOutput = document.activeElement?.matches("pre[tabindex]");
+    const outputScroll = focusedOutput && focusedKey ? [document.activeElement.scrollTop, document.activeElement.scrollLeft] : null;
     els.messageList.innerHTML = rows + (busy ? `<article class="message assistant live-progress-message"><div class="message-avatar">DS</div><div class="message-body"><div class="live-activity"><span class="live-activity-pulse"><i></i><i></i><i></i></span><strong>Live activity</strong><span>${liveActivity}</span></div></div></article>` : "");
+    if (focusedKey) {
+      const disclosure = $(`details[data-tool-key="${CSS.escape(focusedKey)}"]`, els.messageList);
+      const output = outputScroll && disclosure?.open ? $("pre[tabindex]", disclosure) : null;
+      if (output) { output.scrollTop = outputScroll[0]; output.scrollLeft = outputScroll[1]; }
+      const focus = output || disclosure?.querySelector("summary");
+      focus?.focus({ preventScroll: true });
+    }
     renderMessageMap(visibleMessages);
     $$(".message-copy-button", els.messageList).forEach((button) => button.addEventListener("click", () => copyRenderedMessage(button)));
     $$(".message-retry-button", els.messageList).forEach((button) => button.addEventListener("click", () => retryUserMessage(button.closest(".message")?.dataset.message)));
@@ -2926,13 +2941,21 @@
     if (!els.messageScroll) return;
     const distance = els.messageScroll.scrollHeight - els.messageScroll.scrollTop - els.messageScroll.clientHeight;
     state.userScrolledAway = distance > 110;
-    if (els.resumeFollow) els.resumeFollow.hidden = !state.currentSessionID;
+    syncLatestButton();
+  }
+
+  function syncLatestButton() {
+    if (!els.resumeFollow) return;
+    const phone = document.body.classList.contains('phone-chat');
+    const slot = phone ? $("#phoneLatestSlot") : $(".composer-top-actions");
+    if (slot && els.resumeFollow.parentElement !== slot) slot.prepend(els.resumeFollow);
+    els.resumeFollow.hidden = !state.currentSessionID;
   }
 
   function jumpToLatest() {
     state.userScrolledAway = false;
-    els.resumeFollow.hidden = false;
-    els.messageScroll.scrollTo({ top: els.messageScroll.scrollHeight, behavior: "smooth" });
+    const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    els.messageScroll.scrollTo({ top: els.messageScroll.scrollHeight, behavior: reducedMotion ? "instant" : "smooth" });
   }
 
   function updateConversationClearance() {
@@ -2964,6 +2987,7 @@
       for (const node of [els.form, els.messageScroll, $('.composer-footer', els.form), $('.composer-topline', els.form)]) if (node) observer.observe(node);
     }
     window.addEventListener('resize', update); window.visualViewport?.addEventListener('resize', update);
+    window.addEventListener('seneschal:phone-layout', () => { syncLatestButton(); update(); });
     update();
   }
 
@@ -3163,14 +3187,7 @@
 
   function renderAll() {
     if (state.typedVoiceTurn && (state.typedVoiceTurn.sessionID !== state.currentSessionID || state.typedVoiceTurn.directory !== selectedSession()?.directory)) cancelTypedReply();
-    const jumpHeader = $(".composer-top-actions");
-    if (els.resumeFollow.parentElement !== jumpHeader) {
-      jumpHeader.prepend(els.resumeFollow);
-      els.resumeFollow.textContent = "↓ Latest";
-      els.resumeFollow.setAttribute("aria-label", "Scroll to the end of this chat");
-      els.resumeFollow.title = "Scroll to latest message";
-    }
-    els.resumeFollow.hidden = !state.currentSessionID;
+    syncLatestButton();
     window.dispatchEvent(new CustomEvent('seneschal-session-selected', { detail: state.currentSessionID }));
     window.dispatchEvent(new CustomEvent('seneschal-question-context', { detail: {
       sessionID: state.currentSessionID, directory: selectedSession()?.directory || state.currentDirectory
@@ -5510,6 +5527,7 @@
     $("#settingsCommandsButton").addEventListener("click", () => { els.settingsDialog.close(); openCommands(); });
     $("#settingsArchivesButton").addEventListener("click", openArchiveManager);
     $("#openApprovalButton").addEventListener("click", openApprovalSettings);
+    $("#sessionAccessButton")?.addEventListener("click", openApprovalSettings);
     $("#approvalRetryButton").addEventListener("click", openApprovalSettings);
     $("#approvalRecheckButton").addEventListener("click",recheckApprovalEngine);
     $("#composerMinimizeButton").addEventListener("click", () => setComposerMinimized(!els.form.classList.contains("minimized")));
@@ -6233,7 +6251,7 @@
     ['.command-result', 'Choose this search result. Models, conversations and actions have different effects, shown in the result’s label.'],
     ['.remote-navigation-toggle', 'Open or close the phone’s projects sidebar.'],
     ['.remote-sidebar-close,.remote-workspace-tools-close', 'Close this navigation panel and return to the conversation.'],
-    ['.remote-host-bar button', 'Disconnect this browser from private phone access. This does not stop tasks running on the PC.'],
+    ['.remote-host-bar form button', 'Disconnect this browser from private phone access. This does not stop tasks running on the PC.'],
     ['.tool-chip', 'An available tool for this agent. Tool actions still follow the permission policy.'],
     ['.activity-chat-heading button', 'Open the recorded history for this conversation. This does not resend a message or rerun its tools.'],
     ['.agent-dependency-list input', 'Wait for this selected agent to finish before starting the specialist you are editing.'],
@@ -6435,7 +6453,10 @@
     }, true);
     on(doc, 'keydown', event => {
       pointerFocus = false;
-      if (event.key === 'Escape' && (current || leaving)) { event.preventDefault(); event.stopImmediatePropagation(); hide(true); cancelPress(true); }
+      if (event.key === 'Escape' && (current || leaving)) {
+        if (!doc.querySelector('#approvalDialog[open]')) { event.preventDefault(); event.stopImmediatePropagation(); }
+        hide(true); cancelPress(true);
+      }
       else if (['Enter', ' ', 'Tab', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'].includes(event.key)) { cancelPress(true); if (event.key !== 'Tab') hide(true); }
     }, true);
     on(doc, 'scroll', event => {
@@ -6495,6 +6516,18 @@
   }
   /* LANGUAGE COPY */
   register(`
+Workspace home|خانهٔ فضای کار
+Access|دسترسی
+Message Seneschal…|به Seneschal پیام بدهید…
+Collapse message input|جمع کردن ورودی پیام
+Switch theme|تغییر پوسته
+Agent context|زمینهٔ عامل
+Conversation actions|اقدام‌های گفت‌وگو
+Close conversation actions|بستن اقدام‌های گفت‌وگو
+Move to another project|انتقال به پروژهٔ دیگر
+Export conversation|برون‌بری گفت‌وگو
+Send to Agent Board|ارسال به تابلوی عامل‌ها
+Open in VS Code|باز کردن در VS Code
 Your Private AI Atelier|کارگاه خصوصی هوش مصنوعی شما
 Select model|انتخاب مدل
 No matching models|مدلی پیدا نشد

@@ -1339,7 +1339,7 @@ function handleWorkspaceEndpoint(request, response, pathname) {
     if (request.method !== 'POST') return json(response, 405, { error: 'Method not allowed.' });
     try { localPreferenceBoundary(request, publicPort); }
     catch { return json(response, 403, { error: 'Desktop companion controls are available on this PC only.' }); }
-    void readMemoryJson(request, 1024).then(body => desktopCompanion.act(body)).then(
+    void readMemoryJson(request, 2048).then(body => desktopCompanion.act(body)).then(
       result => json(response, 200, result),
       error => json(response, error.statusCode || 503, { error: error.statusCode === 413 ? 'Desktop companion request is too large.' : error.statusCode ? error.message : 'Desktop companion is unavailable.' })
     );
@@ -1721,12 +1721,36 @@ function startClassicProxy() {
   listenWithRetry(classicProxy, classicPort, "Classic OpenCode");
 }
 
-function launchWorkspaceBrowser(intent = 'workspace', { companion = false } = {}) {
+function focusWorkspaceWindow() {
+  if (process.platform !== 'win32') return Promise.resolve(false);
+  const helper = path.join(installDirectory, 'scripts', 'focus-workspace-window.ps1');
+  if (!fs.existsSync(helper)) return Promise.resolve(false);
+  return new Promise(resolve => {
+    let child, timer;
+    const finish = focused => { clearTimeout(timer); resolve(focused); };
+    try {
+      const powershell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+      child = spawn(powershell, ['-NoProfile', '-NonInteractive', '-STA', '-ExecutionPolicy', 'Bypass', '-File', helper, '-Port', String(publicPort)], { windowsHide: true, stdio: 'ignore' });
+      child.once('error', () => finish(false));
+      child.once('exit', code => finish(code === 0));
+      timer = setTimeout(() => {
+        try { child.kill(); } catch { /* The helper may already have exited. */ }
+        finish(false);
+      }, 5500);
+      timer.unref();
+    } catch { finish(false); }
+  });
+}
+
+function launchWorkspaceBrowser(intent = 'workspace', { companion = false, reuse = true } = {}) {
   // Only fixed navigation destinations; the existing local authorization
   // redirect preserves the fragment for the browser to consume. No native
   // data is placed in the URL, nor is there any automatic decision or Talk.
   const fragment = intent === 'voice' ? '#companion=voice' : intent === 'approvals' ? '#companion=approvals' : '';
   if (!fragment && intent !== 'workspace') return Promise.resolve(false);
+  if (companion && intent === 'workspace' && reuse) {
+    return focusWorkspaceWindow().then(focused => focused || launchWorkspaceBrowser(intent, { companion, reuse: false }));
+  }
   const url = `http://${host}:${publicPort}/?access=${workspaceToken}${fragment}`;
   const braveCandidates = [
     "C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe",
@@ -1744,11 +1768,8 @@ function launchWorkspaceBrowser(intent = 'workspace', { companion = false } = {}
       resolve(dispatched);
     };
     try {
-      // The mascot is deliberately nonactivating and the host runs in the
-      // background. For an explicit native-button click, request an ordinary
-      // visible browser window instead of reusing a possibly minimized one.
-      // Keep the normal launcher and default-browser fallback unchanged; the
-      // cmd console remains hidden, but its `start` opens the browser normally.
+      // When no existing workspace was found, open a visible browser window.
+      // Voice and review shortcuts also use this path to deliver their fragment.
       const opener = brave
         ? spawn(brave, companion ? ['--new-window', url] : [url], { detached: true, stdio: "ignore", windowsHide: !companion })
         : spawn("cmd.exe", ["/d", "/s", "/c", "start", "", url], { detached: true, stdio: "ignore", windowsHide: true });

@@ -69,9 +69,14 @@ test('Windows native audio helper compiles and validates PCM without contacting 
     $writer.Write([int]16);$writer.Write([uint16]1);$writer.Write([uint16]1);$writer.Write([int]16000);$writer.Write([int]32000);$writer.Write([uint16]2);$writer.Write([uint16]16);
     $writer.Write([byte[]]@(100,97,116,97));$writer.Write([int]32000);$writer.Write([byte[]]::new(32000));
     $wave=$mem.ToArray();$writer.Dispose();$duration=[SeneschalDesktopSpeechPlayback]::WaveDuration($wave);
+    $silent=[SeneschalDesktopSpeechPlayback]::WaveMotion($wave);
+    for($i=44+1280;$i -lt 44+2560;$i+=2){$wave[$i+1]=32};
+    $motion=[SeneschalDesktopSpeechPlayback]::WaveMotion($wave);
     $wave[20]=2;$rejected=$false;try{[void][SeneschalDesktopSpeechPlayback]::WaveDuration($wave)}catch{$rejected=$true};
-    @{duration=$duration;rejected=$rejected}|ConvertTo-Json -Compress
+    @{duration=$duration;rejected=$rejected;frames=$silent.Count;motion=@($motion[0],$motion[1],$motion[2]);silentPeak=($silent|Measure-Object -Maximum).Maximum}|ConvertTo-Json -Compress
   `;
   const outcome = JSON.parse(execFileSync(powershell,['-NoProfile','-NonInteractive','-Command',program],{encoding:'utf8',timeout:20000,windowsHide:true}));
   assert.equal(outcome.duration,1150);assert.equal(outcome.rejected,true);
+  assert.equal(outcome.frames,25);assert.equal(outcome.silentPeak,0);
+  assert.deepEqual(outcome.motion,[0,1,0]);
 });

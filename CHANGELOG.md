@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.1-beta.31 — 2026-12-06
+
+- Improve Windows desktop mascot navigation: Open Seneschal restores an existing local workspace window when it can reliably identify it, and opens a new window only as a fallback.
+- Refine desktop speaking animation and speech-driven mouth movement, including safer status updates when playback changes.
+- Make the private phone conversation header and composer more compact, retaining conversation actions, workspace tools, conversation context and the companion through touch-friendly controls.
+- Add an **Access** shortcut in the conversation header and improve chat content, tool details and responsive navigation while preserving existing permission decisions and access boundaries.
+
 ## 0.2.1-beta.30 — 2026-12-06
 
 - Clarify the scope and activation of saved Build approval presets and distinguish them from engine-reported project rules. Existing native approvals are not bypassed.

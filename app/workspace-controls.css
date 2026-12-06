@@ -7,6 +7,9 @@
 .session-actions {min-width:0;max-width:100%;}
 .session-action-details {display:flex;align-items:center;gap:inherit;min-width:0;flex-wrap:wrap;}
 .session-action-details[hidden] {display:none!important;}
+.session-access-button {display:grid;align-content:center;justify-items:start;gap:2px;min-height:44px;min-width:0;padding:4px 8px;border:1px solid var(--line-strong);border-radius:7px;background:var(--recessed);color:var(--ink);font:700 11px/1.25 var(--sans);cursor:pointer;text-align:start;}
+.session-access-button:is(:focus-visible,:hover) {border-color:var(--forest);}
+.session-access-button:focus-visible {outline:2px solid var(--forest);outline-offset:2px;}
 #sessionHeaderToggle {flex:none;}
 #sessionHeaderToggle svg {transition:transform 150ms ease;}
 #sessionHeaderToggle[aria-expanded="false"] svg {transform:rotate(180deg);}
@@ -23,6 +26,7 @@
   .conversation-panel>.session-header.is-compact>div:first-child {min-height:0;}
   .conversation-panel>.session-header.is-compact .session-actions {width:auto;gap:3px;}
   .session-header.is-compact .status-chip {padding-inline:6px;max-width:74px;}
+  .conversation-panel>.session-header .session-actions>.session-access-button {flex:0 1 auto;max-inline-size:min(111px,33vw);}
   #sessionHeaderToggle {min-height:36px;min-width:36px;}
 }
 @media(prefers-reduced-motion:reduce){#sessionHeaderToggle svg{transition:none;}}

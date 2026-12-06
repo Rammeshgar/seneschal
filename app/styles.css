@@ -673,6 +673,7 @@ html[data-motion="still"] .topology::before, html[data-motion="still"] .topology
 .skeleton-line.short { width: 76%; }
 
 .mobile-inspector-button { display: none; }
+#phoneMascotButton { display: none; }
 dialog { color: var(--ink); }
 dialog::backdrop { background: rgba(7,9,8,.58); backdrop-filter: blur(5px); }
 .modal { width: min(490px, calc(100vw - 30px)); padding: 0; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--raised); box-shadow: var(--shadow); }
@@ -1013,7 +1014,7 @@ button:focus-visible, select:focus-visible, textarea:focus-visible, input:focus-
   .app-shell.right-panel-collapsed .mobile-inspector-close { display: inline-grid; }
   body:has(#inspector.open) .mobile-inspector-button, body:has(#modelPickerMenu:not([hidden])) .mobile-inspector-button { visibility: hidden; pointer-events: none; }
   .mobile-inspector-button { position: fixed; z-index: 15; right: 18px; top: 70px; display: flex; align-items: center; gap: 7px; height: 29px; padding: 0 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--raised); color: var(--muted); box-shadow: var(--shadow-soft); font: 650 8px/1 ui-monospace, monospace; }
-  .mobile-inspector-button span { width: 6px; height: 6px; background: var(--forest); border-radius: 1px; }
+  .mobile-inspector-button .context-indicator { width: 6px; height: 6px; background: var(--forest); border-radius: 1px; }
   .topbar { grid-template-columns: var(--sidebar) minmax(190px, 1fr) auto; }
   .command-search { display: none; }
   .instruction-studio { width: calc(100vw - 16px); height: calc(100vh - 16px); }
@@ -1123,6 +1124,21 @@ html[data-theme="day"] { --faint: #606b75; }
 .new-session kbd { display: none; }
 .message-content, .composer textarea { font-size: 16px; line-height: 1.75; }
 .message-content h1, .message-content h2, .message-content h3 { color: var(--forest); line-height: 1.35; }
+.message.assistant .message-content {
+  --reply-copy: color-mix(in srgb, var(--ink) 52%, var(--muted));
+  --reply-emphasis: color-mix(in srgb, var(--ink) 75%, var(--muted));
+  color: var(--reply-copy);
+  font-weight: 400;
+}
+.message.assistant .message-content :is(p, li, td, blockquote) strong {
+  color: var(--reply-emphasis);
+  font-weight: 650;
+}
+.message.assistant .message-content :is(h1, h2, h3, h4) {
+  color: color-mix(in srgb, var(--reply-emphasis) 85%, var(--forest));
+}
+.message.assistant .message-content .tool-summary > strong { color: var(--reply-copy); }
+.message.assistant .message-content .tool-part pre { color: var(--muted); }
 .message-content pre { font-size: 13px; line-height: 1.65; }
 .message-content code:not(pre code) { font-size: 14px; }
 .message-body { padding: 18px 20px; }
@@ -1329,6 +1345,7 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
 .tool-summary > strong { min-width: 0; color: var(--ink); overflow-wrap: anywhere; }
 .tool-summary .tool-status { white-space: nowrap; }
 .tool-summary:focus-visible { outline: 2px solid var(--forest); outline-offset: -3px; }
+.reasoning-part > summary:focus-visible { outline: 2px solid var(--forest); outline-offset: 2px; }
 .tool-chevron { text-align: center; }
 .tool-part[open] > .tool-summary .tool-chevron { transform: rotate(180deg); }
 .tool-detail-title { padding: 8px 10px; border-top: 1px solid var(--line); overflow-wrap: anywhere; color: var(--muted); font: 500 12px/1.5 ui-monospace, monospace; }

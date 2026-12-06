@@ -77,9 +77,13 @@ On the local Windows PC, click the **Desktop** monitor button in the mascot's he
 
 Open **Wallpapers** from the sidebar or Settings. The collection includes original Seneschal scenes, five Afterlight worlds and still/geometry options. Gallery images are still previews; choose **Explore full scene** for animation and interactions. Visibility, scene activity, lights and frame-rate controls are local preferences. You can pause motion or keep conversations still. No speech permission or model call is needed for a wallpaper. See [atmospheres](ATMOSPHERES.md).
 
+Use **Open Seneschal** on the floating desktop companion to return to the existing workspace window if Windows can identify it. Otherwise Seneschal opens a workspace window as a fallback. The Talk button still starts only an explicit voice turn.
+
 ## Work from your phone
 
 Keep Seneschal running on the PC. Pair your own phone browser through the private Tailscale gateway; this does not move the engine into the cloud. See [private phone setup](PRIVATE-ACCESS-SETUP.md). Only the selected cloud providers process the requests sent to them; a private address does not change a provider's retention policy.
+
+In a phone conversation, the compact header keeps the main chat actions close at hand. Open **More** for conversation actions and **Workspace** for the tools and guides; the composer keeps essential controls within reach while the transcript scrolls. Permission decisions keep their normal review flow.
 
 If the PC Activity service is unavailable, prepare it there and optionally enable **Start Activity with Seneschal** for future host launches. The phone reads the available index and cannot administer the service.
 

@@ -104,7 +104,10 @@
       trigger.setAttribute('aria-expanded', String(open));
       close.setAttribute('aria-label', 'Close agent context');
       if (open && !wasOpen) close.focus({ preventScroll: true });
-      if (!open && wasOpen && hadFocus && media.matches) trigger.focus({ preventScroll: true });
+      if (!open && wasOpen && hadFocus && media.matches) {
+        const destination = trigger.getClientRects?.().length === 0 ? doc.getElementById('phoneConversationMore') || trigger : trigger;
+        destination.focus({ preventScroll: true });
+      }
       wasOpen = open;
     }
     function setOpen(value) { panel.classList.toggle('open', value); sync(); }
@@ -136,11 +139,124 @@
       doc.removeEventListener('click', onClick, true); doc.removeEventListener('keydown', onKey);
     };
   }
+  function setupPhoneChat(doc, view) {
+    const by = id => doc.getElementById(id);
+    const workspace = by('workspaceQuickButton'), quick = by('workspaceQuickPanel');
+    const more = by('phoneConversationMore'), menu = by('phoneConversationPanel'), actions = by('phoneConversationActions');
+    const top = doc.querySelector('.topbar'), chatActions = by('sessionHeaderDetails');
+    const hostBar = doc.querySelector('.remote-host-bar'), theme = by('themeSwitch');
+    const composerActions = doc.querySelector('.composer-top-actions'), voicePanel = by('voiceOptionsPanel');
+    if (!workspace || !quick || !more || !menu || !actions || !top || !chatActions) return () => {};
+    const media = view.matchMedia('(max-width: 680px)');
+    const utilities = doc.createElement('div');
+    utilities.className = 'phone-workspace-utilities';
+    quick.append(utilities);
+    const move = (node, parent, before = null) => {
+      if (!node || !parent) return () => {};
+      const marker = doc.createComment('desktop placement');
+      node.before(marker);
+      parent.insertBefore(node, before);
+      return () => { marker.replaceWith(node); };
+    };
+    function setupLinks(container, entries, popover) {
+      for (const [label, targetID, open] of entries) {
+        const target = by(targetID);
+        if (!target) continue;
+        const button = doc.createElement('button');
+        button.type = 'button'; button.textContent = label;
+        button.addEventListener('click', () => {
+          if (popover.matches(':popover-open')) popover.hidePopover();
+          workspace.focus({ preventScroll: true });
+          if (!open?.()) target.click();
+        });
+        container.append(button);
+      }
+    }
+    const openFromWorkspace = name => () => {
+      const feature = view[name];
+      if (!feature?.open) return false;
+      feature.open(workspace);
+      return true;
+    };
+    setupLinks(utilities, [['Search workspace', 'commandButton'], ['Settings', 'settingsRailButton'],
+      ['Activity', 'activityRailButton', openFromWorkspace('SeneschalActivity')],
+      ['Wallpapers', 'motionSwitch', openFromWorkspace('SeneschalAtmosphere')], ['Refresh workspace', 'refreshButton']], quick);
+    const fast = by('fastModeButton');
+    if (fast) {
+      const fastShortcut = doc.createElement('button'); fastShortcut.type = 'button'; fastShortcut.textContent = 'Fast processing';
+      fastShortcut.addEventListener('click', () => fast.click());
+      utilities.append(fastShortcut);
+      const fastState = () => { fastShortcut.hidden = fast.hidden; fastShortcut.setAttribute('aria-pressed', fast.getAttribute('aria-pressed') || 'false'); };
+      const observer = new view.MutationObserver(fastState);
+      observer.observe(fast, { attributes: true, attributeFilter: ['hidden', 'aria-pressed'] });
+      fastState();
+      view.addEventListener('pagehide', event => { if (!event.persisted) observer.disconnect(); });
+    }
+    const onMoreToggle = () => {
+      const open = menu.matches(':popover-open');
+      more.setAttribute('aria-expanded', String(open));
+      if (open) { view.SeneschalFeatureHelp?.hide?.(); menu.querySelector('header button')?.focus({ preventScroll: true }); }
+    };
+    const onAction = event => {
+      if (event.target.closest('#sessionHeaderDetails button') && menu.matches(':popover-open')) { menu.hidePopover(); more.focus({ preventScroll: true }); }
+    };
+    menu.addEventListener('toggle', onMoreToggle);
+    menu.addEventListener('click', onAction, true);
+    let restore = [];
+    function sync() {
+      const phone = media.matches;
+      if (phone === doc.body.classList.contains('phone-chat')) return;
+      for (const panel of [menu, quick]) if (panel.matches(':popover-open')) panel.hidePopover();
+      doc.body.classList.toggle('phone-chat', phone);
+      more.hidden = !phone;
+      by('phoneLatestSlot').hidden = !phone;
+      for (const selector of ['.phone-home-icon', '.phone-context-icon', '.phone-latest-icon', '.phone-voice-icon']) {
+        doc.querySelector(selector)?.toggleAttribute('hidden', !phone);
+      }
+      by('promptInput')?.setAttribute('placeholder', phone ? 'Message Seneschal…' : 'Describe the desired state, ask a question, or use / for commands…');
+      if (phone) {
+        restore = [move(by('openInspectorButton'), top), move(workspace, top), move(chatActions, actions),
+          move(theme, hostBar, hostBar?.querySelector('form') || null),
+          move(by('abortButton'), composerActions),
+          move(by('sessionStatus'), doc.querySelector('#sessionHeader > div:first-child')),
+          move(by('composerSizeButton'), by('composerOptionsPanel')),
+          move(doc.querySelector('.chat-agent-activity'), quick),
+          move(by('micButton'), voicePanel, voicePanel?.firstElementChild), move(by('talkButton'), voicePanel, voicePanel?.firstElementChild)];
+        const promptOptions = by('composerOptionsPanel');
+        if (promptOptions && by('composerMinimizeButton')) {
+          const minimize = doc.createElement('button');
+          minimize.type = 'button'; minimize.textContent = 'Collapse message input';
+          minimize.addEventListener('click', () => {
+            by('composerOptions').open = false;
+            by('composerMinimizeButton').click();
+            by('composerMinimizeButton').focus({ preventScroll: true });
+          });
+          promptOptions.append(minimize);
+          restore.push(() => minimize.remove());
+        }
+        for (const [id, label] of [['renameSessionButton', 'Rename session'], ['moveSessionButton', 'Move to another project'],
+          ['exportSessionButton', 'Export conversation'], ['sendSessionToBoardButton', 'Send to Agent Board'],
+          ['openSessionVsCodeButton', 'Open in VS Code'], ['archivedMessagesButton', 'Archived messages'], ['deleteSessionButton', 'Delete conversation']]) {
+          const button = by(id);
+          if (!button) continue;
+          const text = doc.createElement('span'); text.className = 'phone-action-label'; text.textContent = label;
+          button.append(text);
+          restore.push(() => text.remove());
+        }
+      } else {
+        restore.forEach(undo => undo()); restore = [];
+      }
+      view.dispatchEvent(new view.Event('seneschal:phone-layout'));
+    }
+    media.addEventListener('change', sync); sync();
+    return () => { media.removeEventListener('change', sync); menu.removeEventListener('toggle', onMoreToggle); menu.removeEventListener('click', onAction, true); };
+  }
   // Export only pure UI setup for the isolated synthetic DOM regression fixture.
   if (typeof module !== 'undefined' && module.exports) { module.exports = { setupMobileNavigation, setupInspectorNavigation }; return; }
   document.body.classList.add('remote-client');
   const cleanupNavigation = setupMobileNavigation(document, window);
   const cleanupInspector = setupInspectorNavigation(document, window);
+  const cleanupPhoneChat = setupPhoneChat(document, window);
   const hostOnly = ['classicButton', 'settingsClassicButton', 'settingsEngineButton', 'settingsProvidersButton', 'settingsBudgetButton', 'settingsUpdatesButton', 'settingsBackupsButton', 'backupNowButton', 'settingsDeepSeekButton', 'settingsBonsaiButton', 'settingsLocalModelButton', 'browserWindowButton', 'browserWindowCardButton', 'settingsVsCodeButton', 'settingsBlenderButton', 'approvalSaveButton'];
   function constrain() {
     for (const id of hostOnly) {
@@ -229,5 +345,5 @@
   addEventListener('pageshow', checkPairing);
   document.addEventListener('visibilitychange', checkPairing);
   // A cached Back/Forward return keeps the same controls; only a final exit tears them down.
-  addEventListener('pagehide', event => { if (event.persisted) return; clearInterval(heartbeat); clearTimeout(timer); removeEventListener('online', checkPairing); removeEventListener('pageshow', checkPairing); document.removeEventListener('visibilitychange', checkPairing); observer.disconnect(); cleanupNavigation(); cleanupInspector(); diagnosticsController.abort(); });
+  addEventListener('pagehide', event => { if (event.persisted) return; clearInterval(heartbeat); clearTimeout(timer); removeEventListener('online', checkPairing); removeEventListener('pageshow', checkPairing); document.removeEventListener('visibilitychange', checkPairing); observer.disconnect(); cleanupNavigation(); cleanupInspector(); cleanupPhoneChat(); diagnosticsController.abort(); });
 })();

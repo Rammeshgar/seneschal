@@ -10,19 +10,20 @@ const { EventEmitter } = require('node:events');
 // Test the production launcher with inert child-process and timer doubles.
 // Loading server.js itself would start a real local workspace.
 const source = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
-const production = source.slice(source.indexOf('function launchWorkspaceBrowser('), source.indexOf('function openRunningWorkspace('));
+const production = source.slice(source.indexOf('function focusWorkspaceWindow('), source.indexOf('function openRunningWorkspace('));
 
-function fixture({ brave = true, throwOnSpawn = false } = {}) {
+function fixture({ brave = true, throwOnSpawn = false, platform = 'linux' } = {}) {
   const calls = [], timers = [], warnings = [];
   const context = {
     host: '127.0.0.1', publicPort: 4196, workspaceToken: 'fixture-workspace-key',
-    path: path.win32, process: { env: { LOCALAPPDATA: 'C:\\Fixture\\AppData' } },
+    installDirectory: 'C:\\Fixture', path: path.win32, process: { platform, env: { LOCALAPPDATA: 'C:\\Fixture\\AppData' } },
     fs: { existsSync: () => brave }, console: { warn: message => warnings.push(message) },
     spawn(executable, args, options) {
       if (throwOnSpawn) throw Error('fixture launch failure');
       const child = new EventEmitter();
       const call = { executable, args: Array.from(args), options: { ...options }, child, unref: false };
       child.unref = () => { call.unref = true; };
+      child.kill = () => { call.killed = true; };
       calls.push(call);
       return child;
     },
@@ -38,10 +39,11 @@ function fixture({ brave = true, throwOnSpawn = false } = {}) {
   return { launch: context.launchWorkspaceBrowser, calls, timers, warnings };
 }
 
-test('explicit desktop navigation requests a new visible Brave window with fixed destinations', async () => {
+test('explicit desktop navigation falls back to a visible Brave window with a fixed destination', async () => {
   const f = fixture();
   for (const [intent, fragment] of [['voice', '#companion=voice'], ['approvals', '#companion=approvals'], ['workspace', '']]) {
     const result = f.launch(intent, { companion: true });
+    await Promise.resolve();
     const call = f.calls.at(-1);
     assert.match(call.executable, /\\Brave-Browser\\Application\\brave\.exe$/i);
     assert.deepEqual(call.args, ['--new-window', `http://127.0.0.1:4196/?access=fixture-workspace-key${fragment}`]);
@@ -54,6 +56,31 @@ test('explicit desktop navigation requests a new visible Brave window with fixed
   for (const intent of ['approve', 'https://fixture.invalid', 'voice#injection', null]) assert.equal(await f.launch(intent, { companion: true }), false);
   assert.equal(f.calls.length, 3, 'unrecognized intents cannot spawn a process');
   assert.deepEqual(f.warnings, []);
+});
+
+test('Open Seneschal reuses a Windows workspace without launching a browser when the search succeeds', async () => {
+  const f = fixture({ platform: 'win32' });
+  const result = f.launch('workspace', { companion: true });
+  assert.match(f.calls[0].executable, /\\powershell\.exe$/i);
+  assert.deepEqual(f.calls[0].args.slice(-3), ['C:\\Fixture\\scripts\\focus-workspace-window.ps1', '-Port', '4196']);
+  assert.ok(f.calls[0].args.every(arg => !arg.includes('fixture-workspace-key')));
+  f.calls[0].child.emit('exit', 0);
+  assert.equal(await result, true);
+  assert.equal(f.calls.length, 1);
+});
+
+test('a missing workspace or a stalled Windows search falls back once', async () => {
+  for (const timeout of [false, true]) {
+    const f = fixture({ platform: 'win32' });
+    const result = f.launch('workspace', { companion: true });
+    if (timeout) { f.timers[0].callback(); assert.equal(f.calls[0].killed, true); }
+    else f.calls[0].child.emit('exit', 2);
+    await Promise.resolve();
+    assert.equal(f.calls.length, 2);
+    assert.equal(f.calls[1].args[0], '--new-window');
+    f.calls[1].child.emit('spawn');
+    assert.equal(await result, true);
+  }
 });
 
 test('normal launch and default-browser fallback retain existing arguments and hidden console only', async () => {
@@ -91,6 +118,7 @@ test('launch acknowledgement is bounded and returns false on child error, timeou
 
   const timed = fixture();
   const pending = timed.launch('workspace', { companion: true });
+  await Promise.resolve();
   assert.equal(timed.timers[0].ms, 3000);
   assert.equal(timed.timers[0].unreferenced, true);
   timed.timers[0].callback();

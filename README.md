@@ -8,7 +8,7 @@ Seneschal gives OpenCode a personal workspace on Windows and WSL: per-session mo
 
 This is a public beta. It is useful today, but it is not a replacement for understanding which model provider you are using or what an approved tool action can change.
 
-**New here? Start with the [user guide](docs/USER-GUIDE.md).** It covers permissions, memory, voice, the companion, Activity, phone access and everyday workflows. Download the Windows/WSL installer from the [releases page](https://github.com/Rammeshgar/seneschal/releases). This source is Beta 30.
+**New here? Start with the [user guide](docs/USER-GUIDE.md).** It covers permissions, memory, voice, the companion, Activity, phone access and everyday workflows. Download the Windows/WSL installer from the [releases page](https://github.com/Rammeshgar/seneschal/releases). This source is Beta 31.
 
 ## What it is
 
@@ -32,11 +32,12 @@ The optional [live Agenttrail Map](docs/agenttrail-map.md) visualizes observed s
 
 - Browser speech and optional **NVIDIA cloud voice** are separate from the selected chat model. The independent speaker can also read new typed replies aloud. Cloud speech requires explicit consent and supported provider access; trial limits and provider processing still apply. Mic and speaker have separate mute controls.
 - The bundled **Seneschal 3D companion** performs distinct reading, planning, working, speaking and attention animations. Move/resize it, dock it, rotate the camera, minimize it or open the full-screen companion view. Assets and Three.js modules are local.
-- The optional native **Windows desktop companion** stays above ordinary windows when Seneschal is not focused. Move it from the character area, resize it from its edges, review pending approvals, or click Talk to speak in the selected conversation and hear the reply without opening a new browser window.
+- The optional native **Windows desktop companion** stays above ordinary windows when Seneschal is not focused. Move it from the character area, resize it from its edges, review pending approvals, or click Talk to speak in the selected conversation and hear the reply without opening a new browser window. Open Seneschal restores an identifiable existing workspace window rather than unnecessarily opening another one, and speech drives the companion's mouth animation.
 - **Wallpapers** includes nine animated scenes plus still/geometric options, full-scene interaction controls and reduced-motion support. No model or audio call is needed for the art.
 - English and **فارسی** include translated help and right-to-left panels, while drafts, chat content and technical paths retain their original values. Hover over a control, focus it with the keyboard, or hold it on a touch screen for a short explanation.
 - Compact sidebar shortcuts, collapsible prompt options and completed tool results keep the workspace usable on small screens. Motion feedback preserves document flow and respects reduced-motion settings.
-- **Private Phone Access** pairs your own browsers through Tailscale. The PC still runs the engine; gateway preparation and sensitive controls remain PC-only. Read the [setup guide](docs/PRIVATE-ACCESS-SETUP.md) before enabling it.
+- The conversation header's **Access** shortcut opens the existing approval settings directly. Clear approval cards and editable access presets remain available during work.
+- **Private Phone Access** pairs your own browsers through Tailscale. The compact phone conversation controls keep the chat and composer in view while retaining access to its actions, context, companion and workspace tools. The PC still runs the engine; gateway preparation and sensitive controls remain PC-only. Read the [setup guide](docs/PRIVATE-ACCESS-SETUP.md) before enabling it.
 
 - A custom browser interface served only on `127.0.0.1`
 - A secure local proxy in front of OpenCode's server
@@ -53,15 +54,21 @@ It is not an AI model, a provider subscription, or a way around provider usage l
 
 ![Seneschal night workspace with city wallpaper and the 3D companion](docs/images/seneschal-workspace-night.png)
 
-Beta 20's Night Studio workspace shows the compact sidebars, prompt controls and city wallpaper.
+The current Night workspace shows the compact navigation, composer, workspace shortcuts and animated environment. Screenshots use synthetic conversations and settings rather than personal history.
 
 ### 3D companion
 
-![Front and rear three-quarter views of the rebuilt Seneschal companion in the app renderer](docs/images/seneschal-companion-v07.png)
+![Actual Seneschal companion poses rendered from the shipped Blender-authored model](docs/images/seneschal-companion-atelier.png)
 
 The source build includes the revised Blender model. Fitted ceramic panels close around the chest badge, the arms articulate in fixed shoulder sockets, and the rear shell includes a flush service panel. The teal ring lights the hover base.
 
 The original model was checked across 78 sampled poses in six animation states. Beta 30 extends it with Blender-authored performances, monitor graphics, a book, keyboard, planning board and review tablet. Browser checks cover camera rotation and level-driven mouth animation at sidebar size. The self-contained [Atelier GLB used by the app](app/assets/ares/ares-atelier.glb) is available in this repository.
+
+### Phone Access
+
+<img src="docs/images/seneschal-phone-chat.png" alt="Seneschal private phone workspace with compact conversation header, assistant reply and composer" width="390" />
+
+Beta 31's compact phone layout puts conversation actions under **More**, while **Workspace** and the composer keep frequently used controls nearby. Phone Access is optional and the engine stays on the PC.
 
 ### Session organization and readability
 
